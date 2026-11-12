@@ -15,6 +15,8 @@ Sentinel-1・Sentinel-2を用い，ガザ地区の侵攻前・2025年1月の停�
 | [docs/HANDOFF.md](docs/HANDOFF.md) | 目的，現行仕様，処理構成，出力，既知の限界，移行手順，優先課題 |
 | [docs/GEE_ACCEPTANCE.md](docs/GEE_ACCEPTANCE.md) | GEEでの手動確認手順と結果記録欄 |
 | [docs/CODEX_START.md](docs/CODEX_START.md) | Codexに渡す最初の指示文 |
+| [docs/SAR_RAIN_SENSITIVITY.md](docs/SAR_RAIN_SENSITIVITY.md) | 洪水前SARでの感度分析，実測値・解釈・再実行手順 |
+| [analysis/gaza_sar_rain_sensitivity.js](analysis/gaza_sar_rain_sensitivity.js) | 本体の共通処理から生成した，SAR比較専用のGEE単一ファイル |
 
 ## 開発を始める
 
@@ -36,7 +38,11 @@ GEEを利用できるGoogle Cloudプロジェクトを選んだうえで，`app/
 node --check app/gaza_sentinel_three_epochs.js
 ```
 
-これは構文チェックです。`ee`・`ui`・`Export`を使うアプリ全体をNode.jsで実行するコマンドではありません。現段階ではnpm依存関係・ビルド・自動テスト・CIは同梱していません。
+これは構文チェックです。`ee`・`ui`・`Export`を使うアプリ全体をNode.jsで実行するコマンドではありません。npm依存関係・CIはありません。SAR感度分析には，Python標準ライブラリだけで動く生成スクリプトと，日付選定・共通分母の小さなNode.js検証を同梱しています。
+
+## 洪水前SARの感度分析
+
+2026-11-06の豪雨より前のS1D 10/16＋10/28と，現行の10/28＋11/09をGEEで比較しました。同じ全解析域362.44 km²に対する−3 dB以下の面積は，洪水前90.87 km²，現行60.37 km²でした。建成地に限った場合も18.83→15.51 km²で，全体の青を洪水による増加で説明する結果ではありません。局所的な影響の原因は未確定です。通常アプリのT2は変更していません。[詳細・生の結果・再実行手順](docs/SAR_RAIN_SENSITIVITY.md)を参照してください。
 
 ## 現行の主要仕様
 
