@@ -14,7 +14,7 @@
 - UI変更では表示コールバックに限定して修正し，分析条件の変更を混在させない。
 - 集計・観測選定の変更では，結果への影響と比較可能性を説明し，必要な仕様書を更新する。
 - ファイル検索は `rg` を優先する。既存の未コミット変更があれば保持する。
-- 現在の同梱物には自動テスト・CIはない。存在しない `npm test` 等を実行済みと報告しない。
+- CI・npm testはない。SAR感度分析には `node scripts/check_sar_rain_sensitivity.js` の小さなローカル検証がある。これをGEE実行の代替と扱わない。
 
 ## Commands and verification
 
@@ -26,6 +26,8 @@ git diff --check
 後者はGitリポジトリへ登録した後に使う。前者はJavaScriptの構文確認であり，GEE API・画面表示・メモリ制約・集計結果の検証ではない。
 
 低影響の表示変更は構文・差分と関係する手動操作で確認する。観測日選定・欠測・面積計算を変更する際は，変更に直結する小さな検証を追加する。GEEを実行できない場合は，静的確認と実行未確認を分けて報告する。
+
+降雨前SARの感度分析は `docs/SAR_RAIN_SENSITIVITY.md` を参照する。通常アプリの編集元は本体のまま。実験部分は `analysis/sar_rain_sensitivity_body.js` を編集し，`python3 scripts/build_sar_rain_sensitivity.py` で本体の共通処理を含むGEE単一ファイルを再生成する。生成ファイルだけを直接修正しない。
 
 ## Current behavior to preserve
 

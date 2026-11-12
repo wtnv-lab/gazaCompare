@@ -1,0 +1,417 @@
+{
+  "script_sha256": "15b084fa61028133e85496a940be3961c40dfafbcafdf80203eaa9e495600242",
+  "report_sha256": "bcfe95f970225a9f3a264eedf691c1475c50791169f7ff6f9ee019c691270b0b",
+  "all_checks_pass": true,
+  "numeric_tolerance": {
+    "relative": 1e-09,
+    "absolute": 1e-08
+  },
+  "checks": {
+    "built_common_equals_original": {
+      "difference": 0.0,
+      "pass": true
+    },
+    "built_pre_area_partition": {
+      "difference": -5.684341886080802e-14,
+      "pass": true
+    },
+    "built_pre_pct_partition": {
+      "difference": -4.263256414560601e-14,
+      "pass": true
+    },
+    "built_pre_mean_VV": {
+      "difference": 0.0,
+      "pass": true
+    },
+    "built_pre_mean_VH": {
+      "difference": 0.0,
+      "pass": true
+    },
+    "built_current_area_partition": {
+      "difference": 0.0,
+      "pass": true
+    },
+    "built_current_pct_partition": {
+      "difference": 0.0,
+      "pass": true
+    },
+    "built_current_mean_VV": {
+      "difference": 0.0,
+      "pass": true
+    },
+    "built_current_mean_VH": {
+      "difference": 0.0,
+      "pass": true
+    },
+    "built_shift_area_partition": {
+      "difference": -5.684341886080802e-14,
+      "pass": true
+    },
+    "built_shift_pct_partition": {
+      "difference": -4.263256414560601e-14,
+      "pass": true
+    },
+    "built_shift_mean_VV": {
+      "difference": 0.0,
+      "pass": true
+    },
+    "built_shift_mean_VH": {
+      "difference": 0.0,
+      "pass": true
+    },
+    "built_blue_lt0_transitions_current": {
+      "difference": 0.0,
+      "pass": true
+    },
+    "built_blue_lt0_transitions_pre": {
+      "difference": 0.0,
+      "pass": true
+    },
+    "built_blue_lte_m3_transitions_current": {
+      "difference": -3.552713678800501e-15,
+      "pass": true
+    },
+    "built_blue_lte_m3_transitions_pre": {
+      "difference": 3.552713678800501e-15,
+      "pass": true
+    },
+    "built_shift_cancels_T1_VV": {
+      "difference": 4.996003610813204e-16,
+      "pass": true
+    },
+    "built_shift_cancels_T1_VH": {
+      "difference": -5.551115123125783e-17,
+      "pass": true
+    },
+    "all_surface_common_equals_original": {
+      "difference": 0.0,
+      "pass": true
+    },
+    "all_surface_pre_area_partition": {
+      "difference": -1.1368683772161603e-13,
+      "pass": true
+    },
+    "all_surface_pre_pct_partition": {
+      "difference": -5.684341886080802e-14,
+      "pass": true
+    },
+    "all_surface_pre_mean_VV": {
+      "difference": 0.0,
+      "pass": true
+    },
+    "all_surface_pre_mean_VH": {
+      "difference": 0.0,
+      "pass": true
+    },
+    "all_surface_current_area_partition": {
+      "difference": -1.1368683772161603e-13,
+      "pass": true
+    },
+    "all_surface_current_pct_partition": {
+      "difference": -2.842170943040401e-14,
+      "pass": true
+    },
+    "all_surface_current_mean_VV": {
+      "difference": 0.0,
+      "pass": true
+    },
+    "all_surface_current_mean_VH": {
+      "difference": 0.0,
+      "pass": true
+    },
+    "all_surface_shift_area_partition": {
+      "difference": -5.684341886080802e-14,
+      "pass": true
+    },
+    "all_surface_shift_pct_partition": {
+      "difference": -1.4210854715202004e-14,
+      "pass": true
+    },
+    "all_surface_shift_mean_VV": {
+      "difference": 0.0,
+      "pass": true
+    },
+    "all_surface_shift_mean_VH": {
+      "difference": 0.0,
+      "pass": true
+    },
+    "all_surface_blue_lt0_transitions_current": {
+      "difference": 5.684341886080802e-14,
+      "pass": true
+    },
+    "all_surface_blue_lt0_transitions_pre": {
+      "difference": -2.842170943040401e-14,
+      "pass": true
+    },
+    "all_surface_blue_lte_m3_transitions_current": {
+      "difference": 1.4210854715202004e-14,
+      "pass": true
+    },
+    "all_surface_blue_lte_m3_transitions_pre": {
+      "difference": 0.0,
+      "pass": true
+    },
+    "all_surface_shift_cancels_T1_VV": {
+      "difference": 1.6653345369377348e-15,
+      "pass": true
+    },
+    "all_surface_shift_cancels_T1_VH": {
+      "difference": -2.220446049250313e-15,
+      "pass": true
+    },
+    "previous_current_mean_dVV_db": {
+      "difference": -9.326650562968553e-12,
+      "pass": true
+    },
+    "previous_current_mean_dVH_db": {
+      "difference": 1.1487716333746789e-10,
+      "pass": true
+    },
+    "previous_current_vv_decrease_km2": {
+      "difference": -8.518732386164629e-10,
+      "pass": true
+    },
+    "previous_current_vv_increase_km2": {
+      "difference": -1.6468248986711842e-09,
+      "pass": true
+    },
+    "previous_current_vv_within_threshold_km2": {
+      "difference": -1.777451075213321e-09,
+      "pass": true
+    },
+    "first_run_built_pre_mean_dVV_db": {
+      "difference": -2.06050176920769e-11,
+      "pass": true
+    },
+    "first_run_built_pre_mean_dVH_db": {
+      "difference": 8.982165011772736e-11,
+      "pass": true
+    },
+    "first_run_built_pre_vv_lt0_km2": {
+      "difference": -4.484050464270695e-09,
+      "pass": true
+    },
+    "first_run_built_pre_vv_lt0_pct": {
+      "difference": -1.444171005005046e-09,
+      "pass": true
+    },
+    "first_run_built_pre_vv_gte_p3_km2": {
+      "difference": -2.3864430431785877e-09,
+      "pass": true
+    },
+    "first_run_built_pre_vv_gte_p3_pct": {
+      "difference": -1.5118200025199258e-09,
+      "pass": true
+    },
+    "first_run_built_pre_vv_within3_km2": {
+      "difference": -5.029789917898597e-10,
+      "pass": true
+    },
+    "first_run_built_pre_vv_within3_pct": {
+      "difference": 2.112869879056234e-09,
+      "pass": true
+    },
+    "first_run_built_pre_vv_lte_m2_km2": {
+      "difference": -1.863824650172319e-09,
+      "pass": true
+    },
+    "first_run_built_pre_vv_lte_m2_pct": {
+      "difference": -5.750635523327219e-10,
+      "pass": true
+    },
+    "first_run_built_pre_vv_lte_m3_km2": {
+      "difference": -1.4168826112381794e-09,
+      "pass": true
+    },
+    "first_run_built_pre_vv_lte_m3_pct": {
+      "difference": -6.009859276900897e-10,
+      "pass": true
+    },
+    "first_run_built_pre_vv_lte_m4_km2": {
+      "difference": 4.473044157293771e-11,
+      "pass": true
+    },
+    "first_run_built_pre_vv_lte_m4_pct": {
+      "difference": 2.4780266727475464e-10,
+      "pass": true
+    },
+    "first_run_built_current_mean_dVV_db": {
+      "difference": -9.500178421717465e-12,
+      "pass": true
+    },
+    "first_run_built_current_mean_dVH_db": {
+      "difference": 1.1426382062751372e-10,
+      "pass": true
+    },
+    "first_run_built_current_vv_lt0_km2": {
+      "difference": -4.385853458188649e-09,
+      "pass": true
+    },
+    "first_run_built_current_vv_lt0_pct": {
+      "difference": -1.4513261703541502e-09,
+      "pass": true
+    },
+    "first_run_built_current_vv_gte_p3_km2": {
+      "difference": -1.6468213459575054e-09,
+      "pass": true
+    },
+    "first_run_built_current_vv_gte_p3_pct": {
+      "difference": -9.702505465725153e-10,
+      "pass": true
+    },
+    "first_run_built_current_vv_within3_km2": {
+      "difference": -1.807563876354834e-09,
+      "pass": true
+    },
+    "first_run_built_current_vv_within3_pct": {
+      "difference": 1.2369127944111824e-09,
+      "pass": true
+    },
+    "first_run_built_current_vv_lte_m2_km2": {
+      "difference": -1.7241461591765983e-09,
+      "pass": true
+    },
+    "first_run_built_current_vv_lte_m2_pct": {
+      "difference": -5.715143913676002e-10,
+      "pass": true
+    },
+    "first_run_built_current_vv_lte_m3_km2": {
+      "difference": -8.519869254541845e-10,
+      "pass": true
+    },
+    "first_run_built_current_vv_lte_m3_pct": {
+      "difference": -2.666542542328898e-10,
+      "pass": true
+    },
+    "first_run_built_current_vv_lte_m4_km2": {
+      "difference": -2.8320190637032283e-10,
+      "pass": true
+    },
+    "first_run_built_current_vv_lte_m4_pct": {
+      "difference": -3.8251180001225293e-11,
+      "pass": true
+    },
+    "first_run_built_shift_mean_dVV_db": {
+      "difference": 1.1104506203452047e-11,
+      "pass": true
+    },
+    "first_run_built_shift_mean_dVH_db": {
+      "difference": 2.444194846518144e-11,
+      "pass": true
+    },
+    "first_run_built_shift_vv_lt0_km2": {
+      "difference": -4.5599506393045885e-09,
+      "pass": true
+    },
+    "first_run_built_shift_vv_lt0_pct": {
+      "difference": -1.8505659227230353e-09,
+      "pass": true
+    },
+    "first_run_built_shift_vv_gte_p3_km2": {
+      "difference": 3.736329023951157e-10,
+      "pass": true
+    },
+    "first_run_built_shift_vv_gte_p3_pct": {
+      "difference": 3.1328606375780055e-10,
+      "pass": true
+    },
+    "first_run_built_shift_vv_within3_km2": {
+      "difference": -4.701973921328317e-09,
+      "pass": true
+    },
+    "first_run_built_shift_vv_within3_pct": {
+      "difference": -3.334719167469302e-10,
+      "pass": true
+    },
+    "first_run_built_shift_vv_lte_m2_km2": {
+      "difference": 7.922014155781198e-10,
+      "pass": true
+    },
+    "first_run_built_shift_vv_lte_m2_pct": {
+      "difference": 6.130640439749868e-10,
+      "pass": true
+    },
+    "first_run_built_shift_vv_lte_m3_km2": {
+      "difference": 2.205524651799351e-11,
+      "pass": true
+    },
+    "first_run_built_shift_vv_lte_m3_pct": {
+      "difference": 2.027633616563662e-11,
+      "pass": true
+    },
+    "first_run_built_shift_vv_lte_m4_km2": {
+      "difference": 2.3646862246096134e-11,
+      "pass": true
+    },
+    "first_run_built_shift_vv_lte_m4_pct": {
+      "difference": 1.8187840122863008e-11,
+      "pass": true
+    },
+    "first_run_built_blue_lt0_transitions_new_km2": {
+      "difference": 2.1885604439830786e-10,
+      "pass": true
+    },
+    "first_run_built_blue_lt0_transitions_new_pct": {
+      "difference": 3.476525733958624e-10,
+      "pass": true
+    },
+    "first_run_built_blue_lt0_transitions_persistent_km2": {
+      "difference": -4.604714831657475e-09,
+      "pass": true
+    },
+    "first_run_built_blue_lt0_transitions_persistent_pct": {
+      "difference": -1.798980520106852e-09,
+      "pass": true
+    },
+    "first_run_built_blue_lt0_transitions_left_km2": {
+      "difference": 1.2069989452356822e-10,
+      "pass": true
+    },
+    "first_run_built_blue_lt0_transitions_left_pct": {
+      "difference": 3.5484148952491523e-10,
+      "pass": true
+    },
+    "first_run_built_blue_lte_m3_transitions_new_km2": {
+      "difference": -4.5253978342429946e-10,
+      "pass": true
+    },
+    "first_run_built_blue_lte_m3_transitions_new_pct": {
+      "difference": -2.5075852505551666e-10,
+      "pass": true
+    },
+    "first_run_built_blue_lte_m3_transitions_persistent_km2": {
+      "difference": -3.994475861190949e-10,
+      "pass": true
+    },
+    "first_run_built_blue_lte_m3_transitions_persistent_pct": {
+      "difference": -1.589661735579284e-11,
+      "pass": true
+    },
+    "first_run_built_blue_lte_m3_transitions_left_km2": {
+      "difference": -1.0174368014759239e-09,
+      "pass": true
+    },
+    "first_run_built_blue_lte_m3_transitions_left_pct": {
+      "difference": -5.850884221558772e-10,
+      "pass": true
+    }
+  },
+  "derived": {
+    "built": {
+      "negative_area_current_minus_pre_km2": -3.462886729035759,
+      "negative_pct_point_change": -2.5097146694703483,
+      "strong_decrease_area_change_km2": -3.31909558897822,
+      "strong_decrease_pct_point_change": -2.405502559234,
+      "strong_decrease_relative_change_pct": -17.62799725452765,
+      "persistent_fraction_of_current_strong_pct": 77.98918808726769
+    },
+    "all_surface": {
+      "negative_area_current_minus_pre_km2": -23.19294773891096,
+      "negative_pct_point_change": -6.399144332302868,
+      "strong_decrease_area_change_km2": -30.49967746472573,
+      "strong_decrease_pct_point_change": -8.415137238378023,
+      "strong_decrease_relative_change_pct": -33.56530366008593,
+      "persistent_fraction_of_current_strong_pct": 84.85064602684021
+    }
+  }
+}
