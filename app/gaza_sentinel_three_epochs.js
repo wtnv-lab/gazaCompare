@@ -768,16 +768,18 @@ function buildAnalysis(orbit, selectedPairs) {
     });
   }
   draw();
+  // Keep the request button outside the results that are replaced on completion.
+  var metadataResultsPanel = ui.Panel();
   var metadataButton = ui.Button({label: '撮像・品質情報を取得', onClick: function() {
     metadataButton.setDisabled(true);
     metadataButton.setLabel('取得中…');
     metadata.evaluate(function(value, error) {
       metadataButton.setDisabled(false);
       metadataButton.setLabel('撮像・品質情報を取得');
-      if (error) { metadataPanel.add(ui.Label('観測メタデータ取得失敗: ' + error)); return; }
-      metadataPanel.clear();
+      metadataResultsPanel.clear();
+      if (error) { metadataResultsPanel.add(ui.Label('観測メタデータ取得失敗: ' + error)); return; }
       print('Requested acquisition metadata / Cloud Score+ matches', value);
-      metadataPanel.add(ui.Label('候補撮像日（S2の有効画素は雲除去後）',
+      metadataResultsPanel.add(ui.Label('候補撮像日（S2の有効画素は雲除去後）',
         {fontSize: '11px', fontWeight: 'bold'}));
       value.features.forEach(function(feature) {
         var p = feature.properties;
@@ -786,15 +788,16 @@ function buildAnalysis(orbit, selectedPairs) {
           Number(p.actual_pair_gap_days).toFixed(4) + '日差 / 基準から' + Number(p.anchor_offset_days).toFixed(2) + '日' :
           p.epoch + ' S2: ' + p.actual_first_utc + ' ～ ' + p.actual_last_utc +
           ' / ' + p.available_unique_days + '登録観測日';
-        metadataPanel.add(ui.Label(text,
+        metadataResultsPanel.add(ui.Label(text,
           {fontSize: '10px', margin: '2px 0'}));
-        if (p.sensor === 'S2') metadataPanel.add(ui.Label('Cloud Score+ 対応 ' +
+        if (p.sensor === 'S2') metadataResultsPanel.add(ui.Label('Cloud Score+ 対応 ' +
           p.cs_matched_scene_count + '/' + p.cs_source_scene_count + '画像・QA未対応 ' +
           p.cs_unmatched_scene_count + '画像（雲とは別）', {fontSize: '10px', margin: '2px 0'}));
       });
     });
   }});
   metadataPanel.add(metadataButton);
+  metadataPanel.add(metadataResultsPanel);
   // No numerical region aggregation runs during initialization or map movement.
   // This button captures a fixed viewport and evaluates its table exactly once.
   function renderStatistics(value, scopeLabel) {
