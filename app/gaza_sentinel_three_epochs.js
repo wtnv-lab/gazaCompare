@@ -933,6 +933,9 @@ function buildAnalysis(orbit, selectedPairs) {
 }
 
 preflight.evaluate(function(info, error) {
+  // Code Editor can reset mounted maps on rerun. Restore the initial view once,
+  // after asynchronous startup; later pan/zoom and display controls do not recenter.
+  maps[0].setCenter(34.40, 31.42, 10);
   if (error) { status.setValue('初期確認に失敗: ' + error); print('Preflight error', error); return; }
   if (CFG.s1PairSize !== 2 || CFG.minS1Days !== 2) {
     status.setValue('この版は各時点で実撮像2回・画素ごと2回有効を必須とします。s1PairSize/minS1Daysは2にしてください。'); return;
