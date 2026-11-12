@@ -227,7 +227,10 @@ var metadataPanel = ui.Panel();
 details.add(metadataPanel);
 var detailControls = ui.Panel();
 details.add(detailControls);
-var maps = [ui.Map(), ui.Map(), ui.Map()];
+// Specify the initial view when each map is created, before linking the maps.
+var maps = [0, 1, 2].map(function() {
+  return ui.Map({center: {lon: 34.40, lat: 31.42, zoom: 10}});
+});
 var mapTitles = [];
 var mapEpochLabels = CFG.epochs.map(function(ep, i) {
   var month = ep.s1Anchor.slice(0, 4) + '年' + Number(ep.s1Anchor.slice(5, 7)) + '月';
@@ -243,7 +246,6 @@ maps.forEach(function(m, i) {
   m.setOptions('ROADMAP');
   m.setControlVisibility({all: false, zoomControl: true, scaleControl: true});
   m.style().set({stretch: 'both', backgroundColor: '#eeeeee'});
-  m.setCenter(34.40, 31.42, 10);
   var title = ui.Label(mapEpochLabels[i] + '\n観測を確認中…',
     {position: 'top-center', fontWeight: 'bold', backgroundColor: '#ffffff',
       padding: '4px 6px', fontSize: '11px', whiteSpace: 'pre'});
