@@ -6,7 +6,7 @@
 
 | 項目 | 記入欄 |
 | --- | --- |
-| 実行日・時刻（タイムゾーン付き） | 2026-11-12 18:40〜（JST / UTC+09:00） |
+| 実行日・時刻（タイムゾーン付き） | 2026-11-12 18:40〜18:58（JST / UTC+09:00） |
 | 確認者 | Codex（認証済みChromeのGEE Code Editorで操作） |
 | Gitコミット／ブランチ | 本体 `abbc4c2` / `codex/preserve-metadata-retry`。全域Exportは `5241e65`（後続差分は初期視点の再適用のみ） |
 | 本体SHA-256 | 現行：`7d36485289cb0be424573e251b4356fa757f2904f3542231e83dc69dcb228dfc`。初回基準はHANDOFF §1.1 |
@@ -77,10 +77,10 @@ ConsoleまたはCSVの丸め前の値で確認する。面積単位はkm²。
 
 - [x] CSVボタンで統計・時点メタデータ・撮像一覧の3タスクが作られる。
 - [x] GeoTIFFボタンで1タスクが作られる。
-- [ ] Tasksから各種類を1回実行し，完了を確認する。タスクを作れたことと完了を区別する。
+- [x] Tasksから各種類を1回実行し，完了を確認する。タスクを作れたことと完了を区別する。
 - [x] 対象は現在の表示範囲ではなくガザ全域。
 - [x] 統計CSVは既定で9行（3比較×3閾値）。57のカスタムプロパティの意味が維持される。自動付加列と列順は実出力で確認する。
-- [ ] GeoTIFFは34バンド，Float32，EPSG:32636，20m，NoData=-9999。
+- [x] GeoTIFFは34バンド，Float32，EPSG:32636，20m，NoData=-9999。
 - [ ] S2日数0とNoDataを区別できる。S1日数・共通有効マスクには完全欠測が-9999で残り得る。
 - [x] 撮像一覧には採用されたS1シーンIDと，S2期間内の候補シーンが残る。
 
@@ -96,7 +96,7 @@ ConsoleまたはCSVの丸め前の値で確認する。面積単位はkm²。
 | 数値の整合 | 合格（実測範囲） | 全域統計CSVの関係1/2/3/4/6成立。ガザ外UIはNA。CSVで分母0になるケースは未確認 |
 | 集計エラー時の復帰 | 未確認 | 実エラーを発生させていない。成功・観測0後の復帰は確認 |
 | 全域CSVの完了 | 完了／一部schema不合格 | 3タスクCompleted。統計CSVは合格。補助CSVの欠落列を下記へ記録 |
-| 全域GeoTIFFの完了 | 実行中 | 下記タスクを監視中。完了・実ファイル検査はまだ未確認 |
+| 全域GeoTIFFの完了 | 完了／ヘッダ合格 | 11分でCompleted，Attempt 1。34バンド・Float32・EPSG:32636・20 m・NoData −9999を実ファイルのヘッダで確認 |
 
 描画・集計が通ることは，被害判定の科学的妥当性を保証するものではない。高解像度画像や独立した被害資料との照合結果は，別の検証として記録する。
 
@@ -148,7 +148,7 @@ Export対象ソースは `5241e65`，SHA-256 `d11c58cec1c88de443abbf459371107a04
 | 統計CSV | IIZLPSQLNZHO4M3KZXWVLSVM | 18:44:23 | Completed，13秒 |
 | 時点メタデータCSV | AFWJZBPCWSKAOLCBWOTKGLFM | 18:44:44 | Completed，3秒 |
 | 撮像一覧CSV | OAGFWVAAYK5JN2F3HBBOQGVU | 18:45:09 | Completed，3秒 |
-| GeoTIFF | EYOWS3KVBFRLRKBGN5EHM4N3 | 18:45:28 | 実行中。完了・実ファイルは未確認 |
+| GeoTIFF | EYOWS3KVBFRLRKBGN5EHM4N3 | 18:45:28 | Completed，11分，Attempt 1，3624.6865 EECU-seconds |
 
 [統計CSV](https://drive.google.com/file/d/1nVrvdJv-C1dHKetPJ6kOpavZuDnFyTdF/view)は9行・59列（57カスタム列＋`system:index`＋`.geo`）で仕様と一致した。実ファイルをダウンロードして検査し，Driveメタデータのバイト数と取得バイト数の一致も確認した。
 
@@ -158,4 +158,20 @@ Export対象ソースは `5241e65`，SHA-256 `d11c58cec1c88de443abbf459371107a04
 - [撮像一覧CSV](https://drive.google.com/file/d/1PiYXUWW1yqcxWJgo7qamePDTnwILiIVA/view)は36行・12列（10カスタム列＋自動2列）。S2用の `window_start_utc` と `window_end_exclusive_utc` が欠落。S1 6シーンとS2 30シーンのID・期間内撮像・件数の一致は確認できた。
 - 異なるプロパティ集合を持つS1/S2のFeatureを，`selectors`未指定で出力していることが原因候補。修正時は列集合を明示し，既存CSVに対する列追加の互換性を説明する必要がある。
 
-未確認事項は，メタデータ／集計のエラー時復帰，背景・変化種類の全組合せ，S2の0日画素・日数凡例の実画素照合，GeoTIFFの完了・ヘッダ／画素検査である。実行した範囲でエラーが出なかったことを，すべての縮尺・範囲でのメモリ制約解消とは扱わない。
+未確認事項は，メタデータ／集計のエラー時復帰，背景・変化種類の全組合せ，S2の0日画素・日数凡例の実画素照合，GeoTIFFの全画素・バンド名・S2日数0とNoDataの実値分離である。実行した範囲でエラーが出なかったことを，すべての縮尺・範囲でのメモリ制約解消とは扱わない。
+
+### GeoTIFFの実ファイル検査
+
+[GeoTIFF出力](https://drive.google.com/file/d/1vlqSlZFrdjt4qPThHL1GxohdiuB5joT0/view)は147,909,059 bytes，作成時刻2026-11-12T09:56:34.461Z。HTTP Rangeで先頭65,536 bytesを取得し（206，Content-Range `0-65535/147909059`），Python標準ライブラリのstructでBigTIFFのIFDを検査した。追加ライブラリは導入していない。
+
+| ヘッダ項目 | 実測値 |
+| --- | --- |
+| SamplesPerPixel (277) | 34 |
+| BitsPerSample (258) / SampleFormat (339) | 全34バンドで32 / 3（Float32） |
+| GeoKey ProjectedCSType (3072) | 32636（EPSG:32636） |
+| ModelPixelScale (33550) | [20, 20, 0] |
+| GDAL_NODATA (42113) | −9999 |
+| 画像寸法 | 1638 × 2095 |
+| 左上座標 | 616060，3496620 |
+
+これはヘッダの検査であり，全画素やバンド名の意味まで検証したものではない。S2日数0とNoDataの実値分離は未確認。型とNoDataの解釈は [TIFF仕様](https://www.itu.int/itudoc/itu-t/com16/tiff-fx/docs/tiff6.pdf) と [GDAL GeoTIFF仕様](https://gdal.org/en/stable/drivers/raster/gtiff.html) に照合した。
