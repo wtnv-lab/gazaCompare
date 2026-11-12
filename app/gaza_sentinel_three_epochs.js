@@ -219,15 +219,23 @@ side.add(detailToggle);
 side.add(details);
 var resultsPanel = ui.Panel();
 details.add(resultsPanel);
-details.add(ui.Label('検出するのは地表・構造の変化です。建物被害の確定値ではありません。',
-  {color: '#8b2500', fontSize: '11px'}));
 details.add(ui.Label('SARは12日間隔の2撮像，光学画像は24日間の合成。時刻はUTC。',
   {fontSize: '11px'}));
 var metadataPanel = ui.Panel();
 details.add(metadataPanel);
 var detailControls = ui.Panel();
 details.add(detailControls);
-var maps = [ui.Map(), ui.Map(), ui.Map()];
+// Specify the initial view when each map is created, before linking the maps.
+var maps = [0, 1, 2].map(function() {
+  return ui.Map({center: {lon: 34.40, lat: 31.42, zoom: 10}});
+});
+var mapVisible = [true, true, true];
+var mapVisibilityToggles = [];
+var mapView = {lon: 34.40, lat: 31.42, zoom: 10};
+var mapLayoutUpdating = false;
+function visibleMaps() {
+  return maps.filter(function(m, i) { return mapVisible[i]; });
+}
 var mapTitles = [];
 var mapEpochLabels = CFG.epochs.map(function(ep, i) {
   var month = ep.s1Anchor.slice(0, 4) + '年' + Number(ep.s1Anchor.slice(5, 7)) + '月';
@@ -243,18 +251,45 @@ maps.forEach(function(m, i) {
   m.setOptions('ROADMAP');
   m.setControlVisibility({all: false, zoomControl: true, scaleControl: true});
   m.style().set({stretch: 'both', backgroundColor: '#eeeeee'});
-  m.setCenter(34.40, 31.42, 10);
   var title = ui.Label(mapEpochLabels[i] + '\n観測を確認中…',
     {position: 'top-center', fontWeight: 'bold', backgroundColor: '#ffffff',
       padding: '4px 6px', fontSize: '11px', whiteSpace: 'pre'});
   m.add(title);
   mapTitles.push(title);
+  // onChangeBounds supplies client-side lon/lat/zoom; no EE evaluation is needed.
+  m.onChangeBounds(function(view) {
+    if (mapVisible[i] && !mapLayoutUpdating) {
+      mapView = {lon: view.lon, lat: view.lat, zoom: view.zoom};
+    }
+  });
 });
 var linkedMaps = ui.Map.Linker(maps, 'change-bounds');
 var mapRow = ui.Panel({widgets: maps, layout: ui.Panel.Layout.flow('horizontal'),
   style: {stretch: 'both'}});
 ui.root.widgets().reset([side, mapRow]);
 ui.root.setLayout(ui.Panel.Layout.flow('horizontal'));
+function setMapVisibility(index, shown) {
+  if (!shown && visibleMaps().length === 1) {
+    mapVisibilityToggles[index].setValue(true, false);
+    return;
+  }
+  var view = {lon: mapView.lon, lat: mapView.lat, zoom: mapView.zoom};
+  mapVisible[index] = shown;
+  var displayed = visibleMaps();
+  // Reuse each epoch's map/layers. Detach hidden maps from view synchronization.
+  mapLayoutUpdating = true;
+  try {
+    linkedMaps.reset([]);
+    mapRow.widgets().reset(displayed);
+    displayed.forEach(function(m) { m.setCenter(view.lon, view.lat, view.zoom); });
+    linkedMaps.reset(displayed);
+  } finally {
+    mapLayoutUpdating = false;
+  }
+  mapVisibilityToggles.forEach(function(toggle, i) {
+    toggle.setDisabled(displayed.length === 1 && mapVisible[i]);
+  });
+}
 
 // -------------------- 3. COLLECTIONS / PREFLIGHT --------------------
 function withDay(img) {
@@ -458,11 +493,6 @@ function sourceInventory(collection, sensor, ep, orbit, pair) {
 // -------------------- 6. BUILD ANALYSIS AFTER SUCCESSFUL PREFLIGHT --------------------
 function buildAnalysis(orbit, selectedPairs) {
   var epochs = CFG.epochs.map(function(ep, i) { return summarizeEpoch(ep, orbit, selectedPairs[i]); });
-  var platformSummary = selectedPairs.map(function(p, i) { return CFG.epochs[i].id + ': S1' + p.platform; }).join(' / ');
-  var crossesPlatforms = selectedPairs.some(function(p) { return p.platform !== selectedPairs[0].platform; });
-  if (crossesPlatforms) detailControls.add(ui.Label('異なる衛星の比較：' + platformSummary +
-    '。衛星間の放射較正差は補正していません。同じ相対軌道でも較正の一致は保証されません。',
-    {fontSize: '11px', color: '#8b2500'}));
   var mapDateTitles = selectedPairs.map(function(p, i) {
     return 'S1' + p.platform + ' ' + compactDates(p.acquisition1Utc, p.acquisition2Utc, '・') +
       '\nS2期間 ' + compactDates(CFG.epochs[i].start, CFG.epochs[i].end, '〜') + '未満';
@@ -648,6 +678,16 @@ function buildAnalysis(orbit, selectedPairs) {
   });
 
   // -------------------- 7. DISPLAY / EXPORT CONTROLS --------------------
+  controls.add(ui.Label('表示する時点', {fontWeight: 'bold'}));
+  var visibilityRow = ui.Panel({layout: ui.Panel.Layout.flow('horizontal')});
+  ['T0 侵攻前', 'T1 2025/1', 'T2 2026/11'].forEach(function(label, i) {
+    var toggle = ui.Checkbox({label: label, value: true,
+      onChange: function(shown) { setMapVisibility(i, shown); },
+      style: {fontSize: '11px', margin: '4px 6px 8px 0'}});
+    mapVisibilityToggles.push(toggle);
+    visibilityRow.add(toggle);
+  });
+  controls.add(visibilityRow);
   var baseSelect = ui.Select({items: ['S2 自然色 RGB', 'S2 SWIR・NIR・赤', 'S1 VV (dB)',
     'S2 NDVI', 'S2 MNDWI（水分・水域の参考）', 'S1 有効観測日数',
     'S2 有効観測日数（表示用）', 'S2 RGB 有効観測日数（10m）'],
@@ -673,7 +713,7 @@ function buildAnalysis(orbit, selectedPairs) {
     }});
   controls.add(ui.Label('背景レイヤー', {fontWeight: 'bold'})).add(baseSelect);
   controls.add(ui.Label('変化レイヤー', {fontWeight: 'bold'})).add(overlaySelect);
-  controls.add(ui.Label('中央 T0→T1 ｜ 右 T1→T2', {fontSize: '11px'}));
+  controls.add(ui.Label('T1：T0→T1 ｜ T2：T1→T2', {fontSize: '11px'}));
   controls.add(ui.Label('透明度（0%＝不透明・100%＝透明）', {fontSize: '11px'}))
     .add(transparencySlider);
   var vvLegend = ui.Label('ΔVV：青 −6 ｜ 白 0 ｜ 赤 +6 dB（連続値）',
@@ -684,9 +724,6 @@ function buildAnalysis(orbit, selectedPairs) {
   var analysisRequests = ui.Panel();
   controls.add(analysisRequests);
   detailControls.add(ui.Label('RGB / SWIR の表示条件')).add(s2DisplayMode);
-  detailControls.add(ui.Label('地図は縮尺に応じた概観表示です。数値・出力は20m固定の三時点共通有効範囲です。',
-    {fontSize: '11px'}));
-  detailControls.add(ui.Label('NDVI・MNDWI・数値解析は有効2日以上のままです。', {fontSize: '11px'}));
   detailControls.add(ui.Label('有効観測日数レイヤーの凡例', {fontSize: '11px'}));
   detailControls.add(ui.Panel({widgets: [
     ui.Label('0日：灰', {backgroundColor: '#999999', color: '#ffffff', padding: '3px', fontSize: '10px'}),
@@ -695,9 +732,8 @@ function buildAnalysis(orbit, selectedPairs) {
   ], layout: ui.Panel.Layout.flow('horizontal')}));
   detailControls.add(ui.Label('日数を確認するときは変化レイヤーを「なし」にしてください。', {fontSize: '11px'}));
   detailControls.add(ui.Label('変化候補：max(|ΔVV|, |ΔVH|) ≥ ' + CFG.changeThresholdDb +
-    ' dB。赤は被害確定を意味しません。', {fontSize: '11px', color: '#8b2500'}));
-  detailControls.add(ui.Label('灰色は選択した表示条件を満たさない範囲です。SAR変化は光学画像の表示条件と独立です。',
-    {fontSize: '11px'}));
+    ' dB', {fontSize: '11px'}));
+  detailControls.add(ui.Label('灰色：欠測・有効日数不足', {fontSize: '11px'}));
   function addChangeLayer(map, image, viz, name) {
     var layer = ui.Map.Layer(image, viz, name, true, changeOpacity);
     map.layers().add(layer);
@@ -768,16 +804,18 @@ function buildAnalysis(orbit, selectedPairs) {
     });
   }
   draw();
+  // Keep the request button outside the results that are replaced on completion.
+  var metadataResultsPanel = ui.Panel();
   var metadataButton = ui.Button({label: '撮像・品質情報を取得', onClick: function() {
     metadataButton.setDisabled(true);
     metadataButton.setLabel('取得中…');
     metadata.evaluate(function(value, error) {
       metadataButton.setDisabled(false);
       metadataButton.setLabel('撮像・品質情報を取得');
-      if (error) { metadataPanel.add(ui.Label('観測メタデータ取得失敗: ' + error)); return; }
-      metadataPanel.clear();
+      metadataResultsPanel.clear();
+      if (error) { metadataResultsPanel.add(ui.Label('観測メタデータ取得失敗: ' + error)); return; }
       print('Requested acquisition metadata / Cloud Score+ matches', value);
-      metadataPanel.add(ui.Label('候補撮像日（S2の有効画素は雲除去後）',
+      metadataResultsPanel.add(ui.Label('撮像・品質情報',
         {fontSize: '11px', fontWeight: 'bold'}));
       value.features.forEach(function(feature) {
         var p = feature.properties;
@@ -786,15 +824,16 @@ function buildAnalysis(orbit, selectedPairs) {
           Number(p.actual_pair_gap_days).toFixed(4) + '日差 / 基準から' + Number(p.anchor_offset_days).toFixed(2) + '日' :
           p.epoch + ' S2: ' + p.actual_first_utc + ' ～ ' + p.actual_last_utc +
           ' / ' + p.available_unique_days + '登録観測日';
-        metadataPanel.add(ui.Label(text,
+        metadataResultsPanel.add(ui.Label(text,
           {fontSize: '10px', margin: '2px 0'}));
-        if (p.sensor === 'S2') metadataPanel.add(ui.Label('Cloud Score+ 対応 ' +
+        if (p.sensor === 'S2') metadataResultsPanel.add(ui.Label('Cloud Score+ 対応 ' +
           p.cs_matched_scene_count + '/' + p.cs_source_scene_count + '画像・QA未対応 ' +
-          p.cs_unmatched_scene_count + '画像（雲とは別）', {fontSize: '10px', margin: '2px 0'}));
+          p.cs_unmatched_scene_count + '画像', {fontSize: '10px', margin: '2px 0'}));
       });
     });
   }});
   metadataPanel.add(metadataButton);
+  metadataPanel.add(metadataResultsPanel);
   // No numerical region aggregation runs during initialization or map movement.
   // This button captures a fixed viewport and evaluates its table exactly once.
   function renderStatistics(value, scopeLabel) {
@@ -828,7 +867,7 @@ function buildAnalysis(orbit, selectedPairs) {
     resultsPanel.add(ui.Label('VVの変化を ±' + threshold + ' dBで集計（20mグリッド）',
       {fontSize: '10px'}));
     selectedRows.forEach(function(r) {
-      var label = r.comparison === 'T0_T1' ? '中央 T0→T1' : '右 T1→T2';
+      var label = r.comparison === 'T0_T1' ? 'T1：T0→T1' : 'T2：T1→T2';
       resultsPanel.add(ui.Label(label + '\n' +
         'VV増加 ≧ +' + threshold + ' dB: ' + f(r.vv_increase_km2) + ' km² (' + f(r.vv_increase_pct_of_observed) + '%)\n' +
         'VV減少 ≦ −' + threshold + ' dB: ' + f(r.vv_decrease_km2) + ' km² (' + f(r.vv_decrease_pct_of_observed) + '%)\n' +
@@ -843,7 +882,7 @@ function buildAnalysis(orbit, selectedPairs) {
         {id: 'decrease', label: 'VV減少 ≦ −' + threshold + 'dB', type: 'number'},
         {id: 'within', label: '差の絶対値' + threshold + 'dB未満', type: 'number'}],
       rows: selectedRows.map(function(r) { return {c: [
-        {v: r.comparison === 'T0_T1' ? '中央 T0→T1' : '右 T1→T2'},
+        {v: r.comparison === 'T0_T1' ? 'T1：T0→T1' : 'T2：T1→T2'},
         {v: numberOrNull(r.vv_increase_km2)}, {v: numberOrNull(r.vv_decrease_km2)},
         {v: numberOrNull(r.vv_within_threshold_km2)}]}; })
     };
@@ -853,7 +892,6 @@ function buildAnalysis(orbit, selectedPairs) {
         colors: ['#b2182b', '#2166ac', '#c7c7c7'],
         hAxis: {title: '期間比較'}, vAxis: {title: 'km²', minValue: 0}}));
     }
-    resultsPanel.add(ui.Label('閾値未満は，被害がないことを意味しません。', {fontSize: '10px'}));
     if (!p.built_observed_km2) resultsPanel.add(ui.Label('この範囲には共通SAR有効観測がありません。'));
     print('Requested viewport statistics (already evaluated client values)', value);
   }
@@ -876,7 +914,7 @@ function buildAnalysis(orbit, selectedPairs) {
     status.setValue('表示範囲を集計中…');
     try {
       // Construct the geometry now; later pans/zooms cannot alter this request.
-      var clickedBounds = maps[0].getBounds(true);
+      var clickedBounds = visibleMaps()[0].getBounds(true);
       if (typeof clickedBounds === 'string') clickedBounds = JSON.parse(clickedBounds);
       print('Requested viewport bounds (GeoJSON, UTC in scope_label)', clickedBounds);
       var requestedRegion = roi.intersection(ee.Geometry(clickedBounds), ee.ErrorMargin(1));
@@ -921,13 +959,12 @@ function buildAnalysis(orbit, selectedPairs) {
     print('GeoTIFF task prepared. Start it manually from Tasks. No-data = -9999.');
   }}));
   detailControls.add(ui.Label('書き出しはCode EditorのTasksでRunして開始します。', {fontSize: '11px'}));
-  detailControls.add(ui.Label('面積は2021年の市街地画素割合で重み付け。2022–23年の拡大は含みません。' +
-    'NDVIは植生の変化であり，季節・降雨・耕作の影響を受けます。', {fontSize: '11px'}));
-  detailControls.add(ui.Label('S1 IWの10mは画素間隔です。本解析は20mグリッドで，建物単位の判定はしません。',
-    {fontSize: '11px'}));
 }
 
 preflight.evaluate(function(info, error) {
+  // Code Editor can reset mounted maps on rerun. Restore the initial view once,
+  // after asynchronous startup; later pan/zoom and display controls do not recenter.
+  maps[0].setCenter(34.40, 31.42, 10);
   if (error) { status.setValue('初期確認に失敗: ' + error); print('Preflight error', error); return; }
   if (CFG.s1PairSize !== 2 || CFG.minS1Days !== 2) {
     status.setValue('この版は各時点で実撮像2回・画素ごと2回有効を必須とします。s1PairSize/minS1Daysは2にしてください。'); return;
