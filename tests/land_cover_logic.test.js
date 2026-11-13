@@ -1,0 +1,526 @@
+/*
+ * Local regression checks for the actual GEE script's decision expressions.
+ * Run: node tests/land_cover_logic.test.js
+ * The tiny scalar/band mock below does NOT validate Earth Engine APIs, raster
+ * reprojection, cloud processing, execution cost, or scientific accuracy.
+ */
+'use strict';
+var assert = require('assert');
+var fs = require('fs');
+var path = require('path');
+var vm = require('vm');
+var source = fs.readFileSync(path.join(__dirname, '../app/gaza_sentinel_land_cover.js'), 'utf8');
+var checks = 0;
+
+function extractFunction(name) {
+  var start = source.indexOf('function ' + name + '(');
+  assert(start >= 0, 'Missing implementation: ' + name);
+  var brace = source.indexOf('{', start);
+  var depth = 0;
+  var quote = '';
+  var comment = '';
+  for (var i = brace; i < source.length; i++) {
+    var ch = source[i];
+    var next = source[i + 1];
+    if (comment === '//') { if (ch === '\n') comment = ''; continue; }
+    if (comment === '/*') { if (ch === '*' && next === '/') { comment = ''; i++; } continue; }
+    if (quote) { if (ch === '\\') i++; else if (ch === quote) quote = ''; continue; }
+    if (ch === '/' && (next === '/' || next === '*')) { comment = ch + next; i++; continue; }
+    if (ch === '"' || ch === "'") { quote = ch; continue; }
+    if (ch === '{') depth++;
+    if (ch === '}' && --depth === 0) return source.slice(start, i + 1);
+  }
+  throw new Error('Unclosed function: ' + name);
+}
+
+function Img(value, names, masks) {
+  this.values = Array.isArray(value) ? value : [value];
+  this.names = names || this.values.map(function(_, i) { return 'b' + i; });
+  this.masks = masks || this.values.map(function() { return true; });
+}
+function img(value) { return value instanceof Img ? value : new Img(value); }
+function binary(left, right, fn) {
+  right = img(right);
+  var length = Math.max(left.values.length, right.values.length);
+  var values = [], masks = [];
+  for (var i = 0; i < length; i++) {
+    var a = left.values.length === 1 ? 0 : i;
+    var b = right.values.length === 1 ? 0 : i;
+    values.push(fn(left.values[a], right.values[b]));
+    masks.push(left.masks[a] && right.masks[b]);
+  }
+  return new Img(values, left.values.length === length ? left.names : right.names, masks);
+}
+var operators = {
+  add: function(a, b) { return a + b; }, subtract: function(a, b) { return a - b; },
+  multiply: function(a, b) { return a * b; }, divide: function(a, b) { return a / b; },
+  max: Math.max, min: Math.min, eq: function(a, b) { return Number(a === b); },
+  neq: function(a, b) { return Number(a !== b); },
+  gte: function(a, b) { return Number(a >= b); }, gt: function(a, b) { return Number(a > b); },
+  lte: function(a, b) { return Number(a <= b); }, lt: function(a, b) { return Number(a < b); },
+  and: function(a, b) { return Number(Boolean(a && b)); }, or: function(a, b) { return Number(Boolean(a || b)); }
+};
+Object.keys(operators).forEach(function(name) {
+  Img.prototype[name] = function(other) { return binary(this, other, operators[name]); };
+});
+Img.prototype.abs = function() { return new Img(this.values.map(Math.abs), this.names, this.masks); };
+Img.prototype.sqrt = function() { return new Img(this.values.map(Math.sqrt), this.names, this.masks); };
+Img.prototype.round = function() { return new Img(this.values.map(Math.round), this.names, this.masks); };
+Img.prototype.not = function() { return this.eq(0); };
+Img.prototype.mask = function() { return new Img(this.masks.map(Number), this.names); };
+Img.prototype.updateMask = function(other) {
+  var output = binary(this, other, function(a) { return a; });
+  other = img(other);
+  output.masks = output.masks.map(function(m, i) {
+    return m && Boolean(other.values[other.values.length === 1 ? 0 : i]);
+  });
+  return output;
+};
+Img.prototype.unmask = function(value) {
+  return new Img(this.values.map(function(v, i) { return this.masks[i] ? v : value; }, this), this.names);
+};
+Img.prototype.where = function(condition, value) {
+  condition = img(condition);
+  return new Img(this.values.map(function(v, i) {
+    var j = condition.values.length === 1 ? 0 : i;
+    return condition.masks[j] && condition.values[j] ? value : v;
+  }), this.names, this.masks);
+};
+Img.prototype.select = function(name) {
+  var index = this.names.indexOf(name);
+  assert(index >= 0, 'Unknown mocked band: ' + name);
+  return new Img(this.values[index], [name], [this.masks[index]]);
+};
+Img.prototype.rename = function(names) {
+  return new Img(this.values, Array.isArray(names) ? names : [names], this.masks);
+};
+Img.prototype.reduce = function(reducer) {
+  var values = this.values.filter(function(_, i) { return this.masks[i]; }, this);
+  var result = reducer === 'max' ? Math.max.apply(null, values) :
+    reducer === 'min' ? Math.min.apply(null, values) : values.reduce(function(a, b) { return a + b; }, 0);
+  return new Img(result, ['reduced'], [values.length > 0]);
+};
+Img.prototype.toByte = function() {
+  return new Img(this.values.map(function(v) { return Math.max(0, Math.min(255, Math.floor(v))); }), this.names, this.masks);
+};
+['toFloat', 'toDouble', 'set', 'setDefaultProjection', 'clip'].forEach(function(name) {
+  Img.prototype[name] = function() { return this; };
+});
+function Collection(images) { this.images = images; }
+Collection.prototype.map = function(fn) { return new Collection(this.images.map(fn)); };
+Collection.prototype.select = function(name) { return new Collection(this.images.map(function(im) { return im.select(name); })); };
+Collection.prototype.qualityMosaic = function(name) {
+  var available = this.images.filter(function(im) { return im.select(name).masks[0]; });
+  if (!available.length) {
+    var first = this.images[0];
+    return new Img(first.values.map(function() { return 0; }), first.names, first.masks.map(function() { return false; }));
+  }
+  return available.reduce(function(best, im) { return value(im.select(name)) > value(best.select(name)) ? im : best; });
+};
+Collection.prototype.count = function() {
+  return new Img(this.images.filter(function(im) { return im.masks[0]; }).length);
+};
+Collection.prototype.median = function() {
+  var values = this.images.filter(function(im) { return im.masks[0]; }).map(function(im) { return im.values[0]; })
+    .sort(function(a, b) { return a - b; });
+  var middle = Math.floor(values.length / 2);
+  var value = values.length % 2 ? values[middle] : (values[middle - 1] + values[middle]) / 2;
+  return new Img(value || 0, ['ndvi'], [values.length > 0]);
+};
+Collection.prototype.sum = function() {
+  var first = this.images[0];
+  return new Img(first.values.map(function(_, i) {
+    return this.images.reduce(function(total, im) { return total + (im.masks[i] ? im.values[i] : 0); }, 0);
+  }, this), first.names, first.masks.map(function(_, i) {
+    return this.images.some(function(im) { return im.masks[i]; });
+  }, this));
+};
+var context = {
+  ee: {Image: {constant: img, pixelArea: function() { return img(400); }, cat: function(images) {
+    return new Img([].concat.apply([], images.map(function(im) { return im.values; })),
+      [].concat.apply([], images.map(function(im) { return im.names; })),
+      [].concat.apply([], images.map(function(im) { return im.masks; })));
+  }}, Reducer: {max: function() { return 'max'; }, min: function() { return 'min'; }, sum: function() { return 'sum'; }},
+    ImageCollection: {fromImages: function(images) { return new Collection(images); }}},
+  projection: {}, gaza: {},
+  opticalNative: function() { return {}; }
+};
+['settings', 'sarConfig', 'epochs', 'sarCandidateColor', 'transitionClasses', 'pairCoverSarGroups', 'classes'].forEach(function(name) {
+  var match = source.match(new RegExp('var ' + name + ' = ([\\s\\S]*?);\\n'));
+  assert(match, 'Missing configuration: ' + name);
+  vm.runInNewContext(match[0], context);
+});
+['surfaceClass', 'seasonalDecline', 'seasonalEpoch', 'sarStandardError', 'sarQualified', 'sarCompare',
+  'candidateTransitions', 'validatePairs', 'makeStatistics', 'renderStatistics', 'formatHa', 'surfaceDisplayValues',
+  'seasonPeriod', 'clearDayPriority', 'selectClearDays', 'surfaceDisplayClass', 'pairCoverComparison',
+  'getPairCover', 'allValid'].forEach(function(name) {
+  vm.runInNewContext(extractFunction(name), context);
+});
+function test(name, fn) { fn(); checks++; console.log('PASS ' + name); }
+function value(im) { return im.values[0]; }
+function close(actual, expected) { assert(Math.abs(actual - expected) < 1e-9, actual + ' != ' + expected); }
+function probabilities(built, bare, water) {
+  return new Img([built, bare, water, 1 - built - bare - water], ['built', 'bare', 'water', 'trees']);
+}
+
+test('surface labels use optical state only, including exact threshold and ambiguity', function() {
+  assert.strictEqual(value(context.surfaceClass(img(0.30), probabilities(0.7, 0.1, 0.1))), 1);
+  assert.strictEqual(value(context.surfaceClass(img(0.20), probabilities(0.5, 0.3, 0.1))), 2);
+  assert.strictEqual(value(context.surfaceClass(img(0.20), probabilities(0.1, 0.7, 0.1))), 3);
+  assert.strictEqual(value(context.surfaceClass(img(0.20), probabilities(0.1, 0.1, 0.7))), 4);
+  assert.strictEqual(value(context.surfaceClass(img(0.20), probabilities(0.5, 0.5, 0))), 0);
+  assert.strictEqual(value(context.surfaceClass(img(0.20), probabilities(0.4, 0.3, 0.1))), 0);
+  assert(!/radar|sar|candidate/i.test(extractFunction('surfaceClass')), 'Surface classification depends on SAR');
+});
+test('four display groups merge other with bare surfaces while preserving area and missingness', function() {
+  var values = {t0_c0: 5, t0_c1: 10, t0_c2: 20, t0_c3: 30, t0_c4: 35};
+  var result = context.surfaceDisplayValues(values, 0);
+  assert.strictEqual(result.length, 4);
+  [10, 20, 35, 35].forEach(function(expected, i) { assert.strictEqual(result[i], expected); });
+  close(result.reduce(function(total, v) { return total + v; }, 0), 100);
+  assert.strictEqual(values.t0_c0, 5, 'Display aggregation must not alter internal statistics');
+  assert.strictEqual(values.t0_c3, 30);
+  [undefined, null, NaN, Infinity].forEach(function(missing) {
+    values.t0_c0 = missing;
+    assert.strictEqual(context.surfaceDisplayValues(values, 0)[2], null);
+    values.t0_c0 = 0; values.t0_c3 = missing;
+    assert.strictEqual(context.surfaceDisplayValues(values, 0)[2], null);
+    values.t0_c3 = 30;
+  });
+  values.t0_c0 = 0; values.t0_c3 = 0;
+  assert.strictEqual(context.surfaceDisplayValues(values, 0)[2], 0, 'Observed zero remains zero');
+});
+test('joint cover change compares display groups and uses inclusive signed VV boundaries', function() {
+  [[0, 3], [3, 0], [0, 0], [2, 2]].forEach(function(pair) {
+    var result = context.pairCoverComparison(img(pair[0]), img(pair[1]), img(3), img(1));
+    assert.strictEqual(value(result.changed), 0, 'Internal 0/3 transitions are display-group persistence');
+    assert.strictEqual(value(result.destination), 0);
+  });
+  [[2, 1, 1], [1, 2, 2], [2, 0, 3], [3, 4, 4]].forEach(function(row) {
+    var result = context.pairCoverComparison(img(row[0]), img(row[1]), img(0), img(1));
+    assert.strictEqual(value(result.changed), 1);
+    assert.strictEqual(value(result.destination), row[2]);
+  });
+  [[-3.001, 2], [-3, 2], [-2.999, 0], [0, 0], [2.999, 0], [3, 1], [3.001, 1]].forEach(function(row) {
+    var result = context.pairCoverComparison(img(1), img(2), img(row[0]), img(1));
+    assert.strictEqual(value(result.vvGroup), row[1]);
+    assert.strictEqual(value(result.destination), 2, 'VV cannot overwrite the destination cover class');
+  });
+  var missing = context.pairCoverComparison(img(1), img(2), img(3), img(0));
+  ['changed', 'destination', 'vvGroup'].forEach(function(key) { assert.strictEqual(missing[key].masks[0], false); });
+});
+test('joint comparison uses the optical and SAR common land domain, independent of urban masks', function() {
+  var opticalCommon = 1, radarCommon = 1, land = 1;
+  context.getSurface = function() {
+    return {coverCommon: img(opticalCommon), land: img(land),
+      optical: [{cover: img(1)}, {cover: img(2)}, {cover: img(3)}]};
+  };
+  context.getPair = function() {
+    return {common: img(radarCommon), deltas: [null, new Img([3, -9], ['VV', 'VH']), new Img([-3, 9], ['VV', 'VH'])]};
+  };
+  context.getUrbanWeight = function() { throw new Error('The joint cover mode must include non-urban land'); };
+  function joint() { context.caches = {preview: {}, analysis: {}}; return context.getPairCover(true); }
+  var result = joint();
+  assert.strictEqual(value(result.common), 1);
+  assert.strictEqual(value(result.comparisons[1].vvGroup), 1, 'Only VV sets the VV group');
+  assert.strictEqual(value(result.comparisons[2].vvGroup), 2);
+  opticalCommon = 0; result = joint();
+  assert.strictEqual(value(result.common), 0);
+  assert.strictEqual(result.comparisons[1].changed.masks[0], false);
+  opticalCommon = 1; radarCommon = 0; result = joint();
+  assert.strictEqual(value(result.common), 0);
+  assert.strictEqual(result.comparisons[2].destination.masks[0], false);
+  radarCommon = 1; land = 0; result = joint();
+  assert.strictEqual(value(result.common), 0);
+});
+test('the 15 joint cells partition common area with separate changed and unchanged totals', function() {
+  var getPairCover = context.getPairCover;
+  var comparisons, coverage;
+  context.getSurface = function() { return {landWeight: img(0.6)}; };
+  context.getUrbanWeight = function() { throw new Error('The joint statistics must not use urban weighting'); };
+  context.getPairCover = function() { return {common: img(coverage), comparisons: comparisons}; };
+  try {
+    [0, 0.5, 1].forEach(function(common) {
+      coverage = common;
+      [[2, 1], [1, 2], [1, 0], [1, 4], [0, 3]].forEach(function(pair) {
+        [-3, 0, 3].forEach(function(vv) {
+          comparisons = [null,
+            context.pairCoverComparison(img(pair[0]), img(pair[1]), img(vv), img(common)),
+            context.pairCoverComparison(img(pair[1]), img(pair[0]), img(-vv), img(common))];
+          var bands = context.makeStatistics('pairCover');
+          var domain = value(bands.select('common_ha'));
+          close(domain, 0.024 * common);
+          assert(domain <= value(bands.select('land_ha')) + 1e-12);
+          [1, 2].forEach(function(i) {
+            var prefix = 'joint_p' + i + '_';
+            var total = 0, changed = 0, unchanged = 0;
+            [1, 2, 3, 4, 0].forEach(function(destination) {
+              [1, 2, 0].forEach(function(group) {
+                var area = value(bands.select(prefix + 'c' + destination + '_v' + group));
+                total += area;
+                if (destination === 0) unchanged += area; else changed += area;
+              });
+            });
+            close(total, domain);
+            close(changed, value(bands.select(prefix + 'changed')));
+            close(unchanged, value(bands.select(prefix + 'unchanged')));
+            close(changed + unchanged, domain);
+          });
+        });
+      });
+    });
+  } finally { context.getPairCover = getPairCover; }
+});
+test('joint rendering treats zero coverage as missing and observed no change as data', function() {
+  var notes = [], charts = [];
+  context.note = function(parent, message) { notes.push(message); };
+  context.chart = function(parent, title, labels, series, rows) { charts.push(rows); };
+  var site = {name: 'joint test', radius: 750};
+  context.renderStatistics({}, {common_ha: 0}, site, 'pairCover');
+  assert(notes.some(function(message) { return /共通観測がありません/.test(message); }));
+  assert.strictEqual(charts.length, 0);
+  var values = {common_ha: 0.024};
+  [1, 2].forEach(function(i) {
+    var prefix = 'joint_p' + i + '_';
+    values[prefix + 'changed'] = 0; values[prefix + 'unchanged'] = 0.024;
+    [1, 2, 3, 4, 0].forEach(function(destination) {
+      [1, 2, 0].forEach(function(group) {
+        values[prefix + 'c' + destination + '_v' + group] = destination === 0 && group === 0 ? 0.024 : 0;
+      });
+    });
+  });
+  notes = [];
+  context.renderStatistics({}, values, site, 'pairCover');
+  assert(!notes.some(function(message) { return /共通観測がありません/.test(message); }));
+  assert.strictEqual(charts.length, 2);
+  charts.forEach(function(rows) {
+    assert.strictEqual(rows[0][0], 0);
+    assert.strictEqual(rows[4][2], 0.024);
+  });
+});
+test('seasonal decline is strictly more than 0.20 within historical vegetation', function() {
+  assert.strictEqual(value(context.seasonalDecline(img(-0.201), img(0.3))), 1);
+  assert.strictEqual(value(context.seasonalDecline(img(-0.20), img(0.3))), 0);
+  assert.strictEqual(value(context.seasonalDecline(img(-0.4), img(0.29))), 0);
+});
+test('48-day seasonal periods retain the event boundaries and contain the original windows', function() {
+  var expected = [
+    ['2023-08-20T00:00:00.000Z', '2023-10-07T00:00:00.000Z'],
+    ['2025-10-10T09:00:00.000Z', '2025-11-27T09:00:00.000Z'],
+    ['2026-09-25T00:00:00.000Z', '2026-11-12T00:00:00.000Z']
+  ];
+  context.epochs.forEach(function(epoch, i) {
+    var period = context.seasonPeriod(epoch, i);
+    assert.strictEqual(period.start, expected[i][0]);
+    assert.strictEqual(period.end, expected[i][1]);
+    assert.strictEqual(Date.parse(period.end) - Date.parse(period.start), 48 * 86400000);
+    assert(Date.parse(period.start) <= Date.parse(epoch.start));
+    assert(Date.parse(period.end) >= Date.parse(epoch.end));
+    if (i === 1) assert.strictEqual(Date.parse(period.start), Date.parse(epoch.anchor));
+    else assert.strictEqual(Date.parse(period.end), Date.parse(epoch.anchor));
+  });
+});
+function clearDay(day, score, ndvi, isValid) {
+  var priority = value(context.clearDayPriority(img(score), img(day)));
+  return new Img([ndvi, score, day, priority], ['ndvi', 'clear_score', 'utc_day', 'priority'],
+    [isValid, isValid, isValid, isValid]);
+}
+test('clear-day ranking prioritizes quality then earlier UTC day, independent of NDVI', function() {
+  var first = context.selectClearDays(new Collection([
+    clearDay(20000, 0.9, 0.8, true), clearDay(20047, 0.9001, 0.2, true), clearDay(20001, 0.9, 0.4, true)
+  ]), {});
+  assert.strictEqual(value(first.firstDay), 20047, 'One quality quantum must exceed the entire date range');
+  assert.strictEqual(value(first.secondDay), 20000, 'Equal rounded quality prefers the earlier date');
+  close(value(first.ndvi), 0.5);
+  var changedNdvi = context.selectClearDays(new Collection([
+    clearDay(20000, 0.9, -0.8, true), clearDay(20047, 0.9001, 0.99, true), clearDay(20001, 0.9, -0.4, true)
+  ]), {});
+  assert.strictEqual(value(changedNdvi.firstDay), value(first.firstDay));
+  assert.strictEqual(value(changedNdvi.secondDay), value(first.secondDay));
+});
+test('selected observations use different UTC days and cannot fill one-day or all-masked gaps', function() {
+  var duplicate = context.selectClearDays(new Collection([
+    clearDay(20000, 0.99, 0.8, true), clearDay(20000, 0.98, 0.6, true), clearDay(20001, 0.9, 0.4, true)
+  ]), {});
+  assert.strictEqual(value(duplicate.firstDay), 20000);
+  assert.strictEqual(value(duplicate.secondDay), 20001);
+  close(value(duplicate.ndvi), 0.6);
+  var oneDay = context.selectClearDays(new Collection([
+    clearDay(20000, 0.99, 0.8, true), clearDay(20000, 0.98, 0.6, true), clearDay(20001, 1, 0.4, false)
+  ]), {});
+  assert.strictEqual(value(oneDay.selectedDays), 1);
+  assert.strictEqual(value(oneDay.valid), 0);
+  assert.strictEqual(oneDay.ndvi.masks[0], false);
+  assert.strictEqual(oneDay.firstDay.masks[0], false);
+  var none = context.selectClearDays(new Collection([clearDay(0, 0, 0, false)]), {});
+  assert.strictEqual(value(none.selectedDays), 0);
+  assert.strictEqual(value(none.valid), 0);
+  assert.strictEqual(none.ndvi.masks[0], false);
+});
+test('adding qualified dates cannot reduce the two-day valid footprint', function() {
+  var before = [clearDay(20001, 0.8, 0.4, true), clearDay(20010, 0.9, 0.5, true)];
+  var original = context.selectClearDays(new Collection(before), {});
+  var extended = context.selectClearDays(new Collection(before.concat([
+    clearDay(19990, 1, 0.7, false), clearDay(20020, 0.95, 0.6, true)
+  ])), {});
+  assert.strictEqual(value(original.valid), 1);
+  assert.strictEqual(value(extended.valid), 1);
+  assert(value(extended.days) >= value(original.days));
+});
+test('seasonal calendar retains UTC time and exclusive endpoints; missing years are excluded', function() {
+  var calls = [];
+  context.s2 = {filterDate: function(start, end) { calls.push([start, end]); return {start: start, end: end}; }};
+  context.clearDayNdviPeriod = function(window) {
+    return {ndvi: new Img(0.6, ['ndvi'], [window.start.slice(0, 4) !== '2017'])};
+  };
+  var epoch = context.seasonPeriod(context.epochs[1], 1);
+  var result = context.seasonalEpoch(epoch, {ndvi: img(0.2), ndviValid: img(1)}, true);
+  assert.strictEqual(calls.length, 7);
+  calls.slice(1).forEach(function(pair, i) {
+    assert.strictEqual(pair[0], String(2017 + i) + '-10-10T09:00:00.000Z');
+    assert.strictEqual(pair[1], String(2017 + i) + '-11-27T09:00:00.000Z');
+    assert(Date.parse(pair[1]) < Date.parse('2023-10-07'));
+    assert.strictEqual(Date.parse(pair[1]) - Date.parse(pair[0]), 48 * 86400000);
+  });
+  assert.strictEqual(value(result.years), 5);
+  close(value(result.baseline), 0.6);
+  close(value(result.delta), -0.4);
+  assert.strictEqual(value(result.valid), 1);
+  context.clearDayNdviPeriod = function(window) {
+    return {ndvi: new Img(0.6, ['ndvi'], [Number(window.start.slice(0, 4)) >= 2020])};
+  };
+  result = context.seasonalEpoch(epoch, {ndvi: img(0.2), ndviValid: img(1)}, true);
+  assert.strictEqual(value(result.years), 3);
+  assert.strictEqual(value(result.valid), 0);
+  assert.strictEqual(result.delta.masks[0], false, 'Insufficient years must be NoData, not zero decline');
+});
+test('SAR standard error uses both sample sizes and retains a 0.5 dB floor', function() {
+  var se = context.sarStandardError({variance: img(4), count: img(20)}, {variance: img(9), count: img(5)});
+  close(value(se), Math.sqrt(2));
+  close(value(context.sarStandardError({variance: img(0), count: img(20)}, {variance: img(0), count: img(5)})), 0.5);
+});
+test('SAR effect, score and repeated support must qualify in the same polarization', function() {
+  var names = ['VV', 'VH'];
+  var result = context.sarQualified(new Img([4, 2], names), new Img([2, 4], names), new Img([0.8, 0.8], names));
+  assert.deepStrictEqual(result.values, [0, 0]);
+  result = context.sarQualified(new Img([3, -3], names), new Img([3, -3], names), new Img([0.6, 0.5999], names));
+  assert.deepStrictEqual(result.values, [1, 0]);
+});
+function summary(mean, dailyValues, valid) {
+  var names = ['VV', 'VH'];
+  var variance = mean.map(function(m, i) {
+    return dailyValues.reduce(function(total, row) { return total + Math.pow(row[i] - m, 2); }, 0) /
+      Math.max(1, dailyValues.length - 1);
+  });
+  return {mean: new Img(mean, names), variance: new Img(variance, names), count: img(dailyValues.length),
+    valid: img(valid), daily: new Collection(dailyValues.map(function(v) { return new Img(v, names); })), projection: {}};
+}
+test('SAR compares signed changes with repeated observations and preserves missingness', function() {
+  var before = summary([-10, -18], [[-10, -18]], 1);
+  var after = summary([-6.44, -18], [[-6, -18], [-6, -18], [-6, -18], [-7.1, -18], [-7.1, -18]], 1);
+  var result = context.sarCompare(before, after);
+  assert.strictEqual(value(result.candidate), 1);
+  close(result.support.values[0], 0.6);
+  after.valid = img(0);
+  result = context.sarCompare(before, after);
+  assert.strictEqual(result.candidate.masks[0], false, 'NoData cannot be a valid non-candidate');
+  result = context.sarCompare(before, summary([-10, -18], [[-10, -18]], 1));
+  assert.strictEqual(value(result.candidate), 0);
+  assert.strictEqual(result.candidate.masks[0], true, 'Observed zero change remains valid');
+});
+test('candidate transitions form an exclusive partition and exclude common-mask gaps', function() {
+  [[0, 0, 0], [1, 1, 1], [0, 1, 2], [1, 0, 3]].forEach(function(row) {
+    assert.strictEqual(value(context.candidateTransitions(img(row[0]), img(row[1]), img(1))), row[2]);
+  });
+  assert.strictEqual(context.candidateTransitions(img(1), img(0), img(0)).masks[0], false);
+});
+test('statistics retain fractional urban area and partition the same common denominator', function() {
+  context.getSurface = function() { return {landWeight: img(0.75)}; };
+  var urbanFraction = 0.49;
+  context.getUrbanWeight = function() { return img(urbanFraction); };
+  var common = 1;
+  context.getRadar = function() {
+    return {common: img(common), changes: [null, {candidate: img(1), score: img(7)}, {candidate: img(0), score: img(1)}],
+      transition: img(3), direct: {candidate: img(0), effectVV: img(2)}};
+  };
+  var bands = context.makeStatistics('sar');
+  close(value(bands.select('land_ha')), 0.03);
+  close(value(bands.select('urban_ha')), 0.0196);
+  close(value(bands.select('common_ha')), 0.0196);
+  close(value(bands.select('t1_candidate')), 0.0196);
+  close(value(bands.select('t2_candidate')), 0);
+  var partition = [0, 1, 2, 3].reduce(function(total, code) { return total + value(bands.select('tr' + code)); }, 0);
+  close(partition, value(bands.select('common_ha')));
+  common = 0;
+  bands = context.makeStatistics('sar');
+  assert.strictEqual(value(bands.select('t1_candidate')), 0, 'Missing coverage makes zero contribution to sums');
+  assert.strictEqual(value(bands.select('common_ha')), 0, 'The separate denominator identifies no common observation');
+  assert.strictEqual(bands.select('t1_candidate').masks[0], true);
+  [0, 0.25, 0.5, 1].forEach(function(coverage) {
+    common = coverage;
+    [0, 0.01, 0.49, 0.75].forEach(function(fraction) {
+      urbanFraction = fraction;
+      bands = context.makeStatistics('sar');
+      assert(value(bands.select('t1_candidate')) <= value(bands.select('common_ha')) + 1e-12);
+      assert(value(bands.select('common_ha')) <= value(bands.select('urban_ha')) + 1e-12);
+      assert(value(bands.select('urban_ha')) <= value(bands.select('land_ha')) + 1e-12);
+    });
+  });
+});
+test('surface class sums cannot exceed the weighted land domain at partial coverage', function() {
+  [0, 0.25, 0.5, 1].forEach(function(coverage) {
+    context.getSurface = function() {
+      return {landWeight: img(0.49), coverCommon: img(coverage),
+        optical: [{cover: img(1)}, {cover: img(3)}, {cover: img(2)}]};
+    };
+    var bands = context.makeStatistics('cover');
+    var land = value(bands.select('land_ha'));
+    var common = value(bands.select('common_ha'));
+    assert(common <= land + 1e-12);
+    context.epochs.forEach(function(_, i) {
+      var total = [0, 1, 2, 3, 4].reduce(function(sum, code) { return sum + value(bands.select('t' + i + '_c' + code)); }, 0);
+      close(total, common);
+    });
+  });
+});
+test('rendering distinguishes zero common coverage from an observed zero candidate area', function() {
+  var notes = [], charts = [];
+  context.note = function(parent, message) { notes.push(message); };
+  context.chart = function(parent, title, labels, series, rows) { charts.push(rows); };
+  var site = {name: 'test', radius: 1000};
+  var values = {common_ha: 0, t1_candidate: 0, t2_candidate: 0};
+  context.renderStatistics({}, values, site, 'sar');
+  assert(notes.some(function(message) { return /共通観測がありません/.test(message); }));
+  assert.strictEqual(charts.length, 0, 'No-data sums must not produce a zero-change chart');
+  notes = []; charts = [];
+  values = {common_ha: 0.02, urban_ha: 0.03, t1_candidate: 0, t2_candidate: 0,
+    tr0: 0.02, tr1: 0, tr2: 0, tr3: 0, direct_candidate: 0, direct_vv_ha: 0};
+  context.renderStatistics({}, values, site, 'sar');
+  assert(!notes.some(function(message) { return /共通観測がありません/.test(message); }));
+  assert.strictEqual(charts.length, 2);
+  assert.strictEqual(charts[0][0][0], 0);
+  assert.strictEqual(charts[0][1][0], 0);
+});
+test('12-day pair metadata rejects missing scenes, wrong platforms and invalid intervals', function() {
+  function records() {
+    return {epochs: context.epochs.map(function(epoch) {
+      return {radar: epoch.sar.map(function(day) {
+        return [{'system:time_start': Date.parse(day + 'T04:00:00Z'), platform_number: epoch.platform,
+          relativeOrbitNumber_start: 94, orbitProperties_pass: 'DESCENDING'}];
+      })};
+    })};
+  }
+  var info = records();
+  assert.strictEqual(context.validatePairs(info).length, 0);
+  info.epochs[0].radar[1][0]['system:time_start'] += 10 * 60000;
+  assert.strictEqual(context.validatePairs(info).length, 0, 'The 10-minute boundary is inclusive');
+  info.epochs[0].radar[1][0]['system:time_start'] += 1;
+  assert(context.validatePairs(info).length > 0);
+  info = records(); info.epochs[1].radar[0] = [];
+  assert(context.validatePairs(info).length > 0);
+  info = records(); info.epochs[2].radar[0][0].platform_number = 'A';
+  assert(context.validatePairs(info).length > 0);
+  info = records(); delete info.epochs[0].radar[1][0]['system:time_start'];
+  assert(context.validatePairs(info).length > 0, 'Missing timestamps cannot pass interval checks');
+});
+console.log('\n' + checks + ' local logic checks passed. Earth Engine execution and classification accuracy are NOT tested.');

@@ -1,0 +1,980 @@
+// Paste this entire ES5 script into Google Earth Engine Code Editor and Run.
+// Contains modified Copernicus Sentinel data (2023, 2025, 2026).
+// This dataset is produced for the Dynamic World Project by Google in partnership
+// with National Geographic Society and the World Resources Institute.
+// ESA WorldCover 2021 v200 (CC BY 4.0); FAO GAUL 2015 boundary.
+
+var settings = {ndvi: 0.30, landProbability: 0.50, clearScore: 0.65, minOpticalDays: 2,
+  seasonYears: [2017, 2018, 2019, 2020, 2021, 2022], minSeasonYears: 4, ndviDecline: 0.20,
+  seasonWindowDays: 48};
+var epochs = [
+  {label: '戦前', start: '2023-09-13', end: '2023-10-07',
+    anchor: '2023-10-07T00:00:00Z', platform: 'A', sar: ['2023-09-19', '2023-10-01']},
+  {label: '停戦発効後', start: '2025-10-10T09:00:00Z', end: '2025-11-03T09:00:00Z',
+    anchor: '2025-10-10T09:00:00Z', platform: 'A', sar: ['2025-10-14', '2025-10-26']},
+  {label: '直近', start: '2026-10-19', end: '2026-11-12',
+    anchor: '2026-11-12T00:00:00Z', platform: 'D', sar: ['2026-10-28', '2026-11-09']}
+];
+var sites = [
+  {name: 'ガザ市', lon: 34.454, lat: 31.511, radius: 3000, zoom: 12},
+  {name: 'デイル・アル・バラ', lon: 34.350931, lat: 31.417139, radius: 3000, zoom: 12},
+  {name: 'シュジャイヤ（地図リンク）', lon: 34.4705065, lat: 31.5009022, radius: 750, zoom: 14},
+  {name: 'テル・アルハワ', lon: 34.4310, lat: 31.5060, radius: 750, zoom: 14},
+  {name: 'ジャバリア中心部', lon: 34.4830, lat: 31.5280, radius: 750, zoom: 14},
+  {name: 'シュジャイヤ（指定座標）', lon: 34.4780, lat: 31.4940, radius: 750, zoom: 14},
+  {name: 'ハンユニス中心部', lon: 34.3062, lat: 31.3406, radius: 750, zoom: 14},
+  {name: 'ラファ中心部', lon: 34.2410, lat: 31.2972, radius: 750, zoom: 14}
+];
+// Display groups only. Internal class 0 joins class 3 for maps and charts.
+var classes = [
+  {code: 1, name: '植生', color: '#25854c'},
+  {code: 2, name: '人工面（建物・道路等）', color: '#c46d3b'},
+  {code: 3, name: '裸地・瓦礫・その他', color: '#b7b1a6'},
+  {code: 4, name: '水面', color: '#409db5'}
+];
+var missingColor = '#72777e';
+var chartColors = classes.map(function(item) { return item.color; });
+var grid = {crs: 'EPSG:32636', crsTransform: [20, 0, 0, 0, -20, 0]};
+var projection = ee.Projection(grid.crs, grid.crsTransform);
+var bounds = ee.Geometry.Rectangle([34.20, 31.25, 34.57, 31.61]);
+var gaza = ee.FeatureCollection('FAO/GAUL/2015/level0')
+  .filter(ee.Filter.eq('ADM0_NAME', 'Gaza Strip')).geometry();
+var worldCover = ee.ImageCollection('ESA/WorldCover/v200').first().select('Map');
+var rgbViz = {bands: ['B4', 'B3', 'B2'], min: 0, max: 3000, gamma: 1.1};
+var dwBands = ['water', 'trees', 'grass', 'flooded_vegetation', 'crops', 'shrub_and_scrub', 'built', 'bare', 'snow_and_ice'];
+
+function addSceneKey(image) {
+  var index = ee.String(image.get('system:index'));
+  // The middle segment is the product generation time and can differ by level.
+  return image.set('scene_key', index.slice(0, 15).cat(index.slice(-6)));
+}
+var qa = ee.ImageCollection('GOOGLE/CLOUD_SCORE_PLUS/V1/S2_HARMONIZED');
+var dw = ee.ImageCollection('GOOGLE/DYNAMICWORLD/V1').filterBounds(bounds)
+  .filter(ee.Filter.stringEndsWith('system:index', 'T36RXV')).map(addSceneKey);
+var s2 = ee.ImageCollection('COPERNICUS/S2_SR_HARMONIZED').filterBounds(bounds)
+  .filter(ee.Filter.eq('MGRS_TILE', '36RXV')).map(addSceneKey);
+var s1 = ee.ImageCollection('COPERNICUS/S1_GRD').filterBounds(bounds)
+  .filter(ee.Filter.eq('instrumentMode', 'IW')).filter(ee.Filter.eq('resolution_meters', 10))
+  .filter(ee.Filter.eq('orbitProperties_pass', 'DESCENDING'))
+  .filter(ee.Filter.eq('relativeOrbitNumber_start', 94))
+  .filter(ee.Filter.listContains('transmitterReceiverPolarisation', 'VV'))
+  .filter(ee.Filter.listContains('transmitterReceiverPolarisation', 'VH'));
+
+function oneDay(collection, day) {
+  return collection.filterDate(day, ee.Date(day).advance(1, 'day'));
+}
+var sources = epochs.map(function(epoch) {
+  var window = s2.filterDate(epoch.start, epoch.end);
+  var predictions = dw.filterDate(epoch.start, epoch.end);
+  return {window: window, predictions: predictions, radar: epoch.sar.map(function(day) {
+      return oneDay(s1.filter(ee.Filter.eq('platform_number', epoch.platform)), day);
+    })};
+});
+var preflight = ee.Dictionary({roi_m2: gaza.area(1), epochs: sources.map(function(source) {
+  var opticalKeys = ee.List(source.window.aggregate_array('scene_key')).distinct();
+  var predictionKeys = ee.List(source.predictions.aggregate_array('scene_key')).distinct();
+  var matched = opticalKeys.removeAll(opticalKeys.removeAll(predictionKeys));
+  return ee.Dictionary({optical: source.window.aggregate_array('system:index'),
+    dynamic_world_matched: matched,
+    radar: source.radar.map(function(day) { return day.toList(day.size()).map(function(item) {
+      return ee.Image(item).toDictionary(['system:index', 'system:time_start', 'platform_number', 'relativeOrbitNumber_start', 'orbitProperties_pass']);
+    }); })});
+})});
+
+function gridMean(image) {
+  return image.reduceResolution({reducer: ee.Reducer.mean(), maxPixels: 64}).reproject(grid);
+}
+function aggregateValid(image) {
+  var valid = image.mask().reduce(ee.Reducer.min()).unmask(0, false);
+  return gridMean(image).updateMask(gridMean(valid).gte(0.999));
+}
+function dailyMosaics(collection, proj) {
+  var dated = collection.map(function(image) {
+    return image.set('utc_day', ee.Date(image.get('system:time_start')).format('yyyy-MM-dd'));
+  });
+  var days = ee.List(dated.aggregate_array('utc_day')).distinct().sort();
+  return ee.ImageCollection.fromImages(days.map(function(day) {
+    return dated.filter(ee.Filter.eq('utc_day', day)).sort('system:index')
+      .mosaic().setDefaultProjection(proj);
+  }));
+}
+function clearOptical(image) {
+  var scl = image.select('SCL');
+  return image.select('cs').gte(settings.clearScore)
+    .and(scl.neq(0)).and(scl.neq(1)).and(scl.neq(3)).and(scl.neq(8))
+    .and(scl.neq(9)).and(scl.neq(10)).and(scl.neq(11));
+}
+function rgbComposite(source) {
+  var proj = opticalNative(source.window);
+  var usable = source.window.linkCollection(qa, ['cs']).map(function(image) {
+    var rgb = image.select(['B4', 'B3', 'B2']).toFloat();
+    return rgb.updateMask(clearOptical(image)).updateMask(rgb.mask().reduce(ee.Reducer.min()));
+  });
+  return safeOpticalDaily(usable, proj, ['B4', 'B3', 'B2']).median().setDefaultProjection(proj).clip(gaza);
+}
+
+// Optical state and seasonal vegetation are independent of SAR disturbance.
+// These helpers require the host script's collections, masks and grid helpers.
+function opticalEmpty(bands, proj) {
+  return ee.Image.constant(bands.map(function() { return 0; })).rename(bands)
+    .toFloat().setDefaultProjection(proj).updateMask(ee.Image.constant(0));
+}
+function opticalNative(window) {
+  // An all-masked fallback makes empty historical periods safe. It contributes
+  // neither a measurement nor a valid day to any composite.
+  var fallback = opticalEmpty(['B8'], ee.Projection('EPSG:32636', [10, 0, 0, 0, -10, 0]));
+  return ee.Image(window.select('B8').merge(ee.ImageCollection.fromImages([fallback])).first())
+    .projection();
+}
+function safeOpticalDaily(collection, proj, bands) {
+  var daily = dailyMosaics(collection, proj);
+  return daily.merge(ee.ImageCollection.fromImages([opticalEmpty(bands, proj)]));
+}
+function ndviPeriod(window, fixedGrid) {
+  var native = opticalNative(window);
+  var proj = fixedGrid ? projection : native;
+  var usable = window.linkCollection(qa, ['cs']).map(function(image) {
+    var nir = image.select('B8');
+    var red = image.select('B4');
+    var sum = nir.add(red);
+    var ndvi = nir.subtract(red).divide(sum).rename('ndvi').toFloat()
+      .updateMask(sum.gt(0)).updateMask(clearOptical(image))
+      .updateMask(nir.mask().and(red.mask())).setDefaultProjection(nir.projection());
+    var output = fixedGrid ? aggregateValid(ndvi) : ndvi;
+    return output.copyProperties(image, ['system:time_start', 'system:index']);
+  });
+  var daily = safeOpticalDaily(usable, proj, ['ndvi']);
+  var days = daily.select('ndvi').count().unmask(0).rename('ndvi_days')
+    .setDefaultProjection(proj).clip(gaza);
+  var valid = days.gte(settings.minOpticalDays).rename('ndvi_valid');
+  var ndvi = daily.select('ndvi').median().setDefaultProjection(proj)
+    .updateMask(valid).rename('ndvi').clip(gaza);
+  return {ndvi: ndvi, days: days, valid: valid};
+}
+function seasonPeriod(epoch, index) {
+  var length = settings.seasonWindowDays * 86400000;
+  var start = index === 1 ? Date.parse(epoch.start) : Date.parse(epoch.end) - length;
+  var end = index === 1 ? start + length : Date.parse(epoch.end);
+  return {label: epoch.label, start: new Date(start).toISOString(), end: new Date(end).toISOString()};
+}
+function clearDayPriority(score, utcDay) {
+  // One quality step (0.0001) outweighs every date difference in a 48-day window.
+  // The earlier UTC day breaks ties; NDVI itself never determines selection.
+  return score.multiply(10000).round().toDouble().multiply(100000).subtract(utcDay);
+}
+function selectClearDays(daily, proj) {
+  var first = daily.qualityMosaic('priority').setDefaultProjection(proj);
+  var remaining = daily.map(function(image) {
+    return image.updateMask(image.select('utc_day').neq(first.select('utc_day')));
+  });
+  var second = remaining.qualityMosaic('priority').setDefaultProjection(proj);
+  var selected = ee.ImageCollection.fromImages([first.select('ndvi'), second.select('ndvi')]);
+  var days = daily.select('ndvi').count().unmask(0).rename('ndvi_days').setDefaultProjection(proj).clip(gaza);
+  var selectedDays = selected.count().unmask(0).rename('selected_days').setDefaultProjection(proj).clip(gaza);
+  var valid = selectedDays.gte(2).rename('ndvi_valid');
+  return {ndvi: selected.median().setDefaultProjection(proj).updateMask(valid).rename('ndvi').clip(gaza),
+    valid: valid, days: days, selectedDays: selectedDays,
+    firstDay: first.select('utc_day').rename('selected_day_1').updateMask(valid).clip(gaza),
+    secondDay: second.select('utc_day').rename('selected_day_2').updateMask(valid).clip(gaza)};
+}
+function clearDayNdviPeriod(window, fixedGrid) {
+  var native = opticalNative(window), proj = fixedGrid ? projection : native;
+  var usable = window.linkCollection(qa, ['cs']).map(function(image) {
+    var nir = image.select('B8'), red = image.select('B4'), sum = nir.add(red);
+    var ndvi = nir.subtract(red).divide(sum).rename('ndvi');
+    var packed = ndvi.addBands(image.select('cs').rename('clear_score'))
+      .updateMask(sum.gt(0)).updateMask(clearOptical(image))
+      .updateMask(nir.mask().and(red.mask())).setDefaultProjection(nir.projection());
+    packed = fixedGrid ? aggregateValid(packed) : packed;
+    var utcDay = ee.Image.constant(ee.Date(image.get('system:time_start'))
+      .difference(ee.Date('1970-01-01'), 'day').floor()).rename('utc_day')
+      .setDefaultProjection(proj).updateMask(packed.select('ndvi').mask());
+    return packed.addBands(utcDay).addBands(clearDayPriority(packed.select('clear_score'), utcDay).rename('priority'))
+      .toDouble().copyProperties(image, ['system:time_start', 'system:index']);
+  });
+  // Same-day duplicates count as one observation, using the established stable mosaic order.
+  var daily = dailyMosaics(usable, proj).merge(ee.ImageCollection.fromImages([
+    opticalEmpty(['ndvi', 'clear_score', 'utc_day', 'priority'], proj).toDouble()
+  ]));
+  var result = selectClearDays(daily, proj);
+  result.ids = window.aggregate_array('system:index');
+  return result;
+}
+function probabilityPeriod(source, fixedGrid) {
+  var native = opticalNative(source.window);
+  var proj = fixedGrid ? projection : native;
+  var keys = source.predictions.aggregate_array('scene_key');
+  var linked = source.window.filter(ee.Filter.inList('scene_key', keys))
+    .linkCollection(qa, ['cs'])
+    .linkCollection(source.predictions, dwBands, null, 'scene_key');
+  var usable = linked.map(function(image) {
+    var probabilities = image.select(dwBands).toFloat()
+      .setDefaultProjection(image.select('B8').projection());
+    var valid = probabilities.mask().reduce(ee.Reducer.min())
+      .and(image.select(['B4', 'B8']).mask().reduce(ee.Reducer.min()));
+    probabilities = probabilities.updateMask(valid).updateMask(clearOptical(image));
+    var output = fixedGrid ? aggregateValid(probabilities) : probabilities;
+    return output.copyProperties(image, ['system:time_start', 'system:index']);
+  });
+  var daily = safeOpticalDaily(usable, proj, dwBands);
+  var days = daily.select('built').count().unmask(0).rename('dw_days')
+    .setDefaultProjection(proj).clip(gaza);
+  var valid = days.gte(settings.minOpticalDays).rename('dw_valid');
+  var probabilities = daily.select(dwBands).mean().setDefaultProjection(proj)
+    .updateMask(valid).clip(gaza);
+  return {probabilities: probabilities, days: days, valid: valid};
+}
+function surfaceClass(ndvi, probabilities) {
+  var threshold = settings.landProbability === undefined ? settings.builtProbability : settings.landProbability;
+  var top = probabilities.reduce(ee.Reducer.max());
+  // Exact ties are ambiguous; class ordering must not decide their meaning.
+  var unique = probabilities.eq(top).reduce(ee.Reducer.sum()).eq(1);
+  function likely(band) {
+    return probabilities.select(band).gte(threshold)
+      .and(probabilities.select(band).eq(top)).and(unique);
+  }
+  return ndvi.multiply(0).where(likely('built'), 2).where(likely('bare'), 3)
+    .where(likely('water'), 4).where(ndvi.gte(settings.ndvi), 1)
+    .toByte().rename('class');
+}
+function opticalEpoch(source, fixedGrid) {
+  var vegetation = ndviPeriod(source.window, fixedGrid);
+  var dwResult = probabilityPeriod(source, fixedGrid);
+  var coverValid = vegetation.valid.and(dwResult.valid).rename('cover_valid');
+  var cover = surfaceClass(vegetation.ndvi, dwResult.probabilities)
+    .updateMask(coverValid).clip(gaza);
+  return {ndvi: vegetation.ndvi, ndviDays: vegetation.days, ndviValid: vegetation.valid,
+    probabilities: dwResult.probabilities, dwDays: dwResult.days,
+    dwValid: dwResult.valid, cover: cover, coverValid: coverValid};
+}
+function seasonalDecline(delta, baseline) {
+  var threshold = settings.ndviDecline === undefined ? 0.20 : settings.ndviDecline;
+  return delta.lt(-threshold).and(baseline.gte(settings.ndvi)).rename('seasonal_decline');
+}
+function seasonalEpoch(epoch, currentOptical, fixedGrid) {
+  var referenceYears = settings.seasonYears || [2017, 2018, 2019, 2020, 2021, 2022];
+  var minimumYears = settings.minSeasonYears === undefined ? 4 : settings.minSeasonYears;
+  var native = opticalNative(s2.filterDate(epoch.start, epoch.end));
+  var proj = fixedGrid ? projection : native;
+  var references = referenceYears.map(function(year) {
+    // Retain month, day and UTC time, including the exclusive end timestamp.
+    // The epochs in this script do not cross New Year or contain 29 February.
+    var start = String(year) + epoch.start.slice(4);
+    var end = String(year) + epoch.end.slice(4);
+    return {year: year, start: start, end: end,
+      selection: clearDayNdviPeriod(s2.filterDate(start, end), fixedGrid)};
+  });
+  var annual = ee.ImageCollection.fromImages(references.map(function(reference) {
+    return reference.selection.ndvi.set('reference_year', reference.year).setDefaultProjection(proj);
+  }));
+  var years = annual.count().unmask(0).rename('reference_years').setDefaultProjection(proj).clip(gaza);
+  var baselineValid = years.gte(minimumYears).rename('baseline_valid');
+  // Equal weight per year prevents years with more clear scenes dominating.
+  var baseline = annual.median().setDefaultProjection(proj).updateMask(baselineValid)
+    .rename('seasonal_ndvi').clip(gaza);
+  var valid = baselineValid.and(currentOptical.ndviValid).rename('seasonal_valid');
+  var delta = currentOptical.ndvi.subtract(baseline).rename('seasonal_delta')
+    .updateMask(valid).clip(gaza);
+  var eligible = baseline.gte(settings.ndvi).updateMask(valid).rename('reference_vegetation');
+  var decline = seasonalDecline(delta, baseline).updateMask(valid);
+  return {baseline: baseline, delta: delta, eligible: eligible, valid: valid,
+    years: years, decline: decline, references: references};
+}
+
+function radarComposite(source, fixedGrid) {
+  var fallback = sarTemplate(ee.Projection('EPSG:32636').atScale(10));
+  var native = ee.Image(source.radar[0].merge(ee.ImageCollection([fallback])).first()).select('VV').projection();
+  var proj = fixedGrid ? projection : native;
+  var days = source.radar.map(function(day) {
+    return day.merge(ee.ImageCollection([fallback])).map(function(image) {
+      var db = image.select(['VV', 'VH']);
+      var power = db.updateMask(db.mask().reduce(ee.Reducer.min())).multiply(Math.LN10 / 10).exp();
+      return fixedGrid ? aggregateValid(power) : power;
+    }).sort('system:index').mosaic().setDefaultProjection(proj);
+  });
+  var daily = ee.ImageCollection.fromImages(days);
+  return daily.mean().setDefaultProjection(proj).max(1e-10).log10().multiply(10)
+    .updateMask(daily.select('VV').count().eq(2));
+}
+
+// Multi-observation SAR changes are independent of the optical cover classes.
+// This is a variance-standardized change score inspired by PWTT, not a calibrated
+// damage probability or a formal p-value. Daily dB values enter the statistics.
+// Spatial aggregation and the original 12-day image pairs use linear power.
+// S1A / S1D are NOT cross-calibrated here; their differences remain a confounder.
+var sarConfig = {
+  reference: {platform: 'A', start: '2022-10-07', end: '2023-10-07', minDays: 20},
+  windows: [null,
+    {platform: 'A', start: '2025-10-10T09:00:00Z', end: '2025-12-09T09:00:00Z', minDays: 5},
+    {platform: 'D', start: '2026-09-13', end: '2026-11-12', minDays: 5}],
+  minimumEffectDb: 3,
+  minimumScore: 3,
+  standardErrorFloorDb: 0.5,
+  minimumSupport: 0.60
+};
+
+function sarCollection(period) {
+  return s1.filter(ee.Filter.eq('platform_number', period.platform))
+    .filterDate(period.start, period.end);
+}
+function sarTemplate(proj) {
+  return ee.Image.constant([0, 0]).rename(['VV', 'VH']).toFloat()
+    .setDefaultProjection(proj).updateMask(ee.Image.constant(0));
+}
+function sarDaily(collection, fixedGrid) {
+  // The masked fallback contributes neither an observation nor a value.
+  var fallback = sarTemplate(ee.Projection('EPSG:32636').atScale(10));
+  var first = ee.Image(collection.merge(ee.ImageCollection([fallback])).first());
+  var proj = fixedGrid ? projection : first.select('VV').projection();
+  var prepared = collection.map(function(image) {
+    var db = image.select(['VV', 'VH']);
+    var power = db.updateMask(db.mask().reduce(ee.Reducer.min()))
+      .multiply(Math.LN10 / 10).exp();
+    power = fixedGrid ? aggregateValid(power) : power;
+    return power.copyProperties(image, ['system:time_start', 'system:index'])
+      .set('utc_day', ee.Date(image.get('system:time_start')).format('yyyy-MM-dd'));
+  });
+  var dates = ee.List(prepared.aggregate_array('utc_day')).distinct().sort();
+  var daily = ee.ImageCollection.fromImages(dates.map(function(day) {
+    return prepared.filter(ee.Filter.eq('utc_day', day)).sort('system:index')
+      .mosaic().setDefaultProjection(proj).max(1e-10).log10().multiply(10).toFloat()
+      .set('utc_day', day).set('system:time_start', ee.Date(day).millis());
+  }));
+  return {daily: daily, projection: proj, template: sarTemplate(proj), dates: dates};
+}
+function sarSummary(period, fixedGrid) {
+  var collection = sarCollection(period);
+  var inputs = sarDaily(collection, fixedGrid);
+  var safeDaily = inputs.daily.merge(ee.ImageCollection([inputs.template]));
+  var count = safeDaily.select('VV').count().rename('count')
+    .setDefaultProjection(inputs.projection).unmask(0, false).clip(gaza);
+  var valid = count.gte(period.minDays).rename('valid');
+  var mean = safeDaily.mean().setDefaultProjection(inputs.projection).updateMask(valid);
+  var variance = safeDaily.reduce(ee.Reducer.sampleVariance()).rename(['VV', 'VH'])
+    .setDefaultProjection(inputs.projection).max(0).updateMask(valid);
+  return {daily: safeDaily, mean: mean, variance: variance, count: count,
+    valid: valid, projection: inputs.projection, period: period,
+    dates: inputs.dates, ids: collection.aggregate_array('system:index')};
+}
+function sarStandardError(before, after) {
+  return before.variance.divide(before.count.max(1))
+    .add(after.variance.divide(after.count.max(1))).sqrt()
+    .max(sarConfig.standardErrorFloorDb);
+}
+function sarQualified(effect, signedScore, support) {
+  return effect.abs().gte(sarConfig.minimumEffectDb)
+    .and(signedScore.abs().gte(sarConfig.minimumScore))
+    .and(support.gte(sarConfig.minimumSupport));
+}
+function sarCompare(before, after) {
+  var valid = before.valid.and(after.valid).rename('valid');
+  var effect = after.mean.subtract(before.mean).updateMask(valid);
+  var standardError = sarStandardError(before, after);
+  var signedScore = effect.divide(standardError).updateMask(valid);
+  // A qualifying polarization must meet ALL three conditions itself; we never
+  // combine the effect from VV with a score or recurrence from VH.
+  var direction = effect.gte(0).multiply(2).subtract(1);
+  var support = after.daily.map(function(image) {
+    return image.subtract(before.mean).multiply(direction)
+      .gte(sarConfig.minimumEffectDb).updateMask(valid);
+  }).sum().divide(after.count.max(1)).rename(['VV', 'VH'])
+    .setDefaultProjection(after.projection).updateMask(valid);
+  var qualified = sarQualified(effect, signedScore, support);
+  return {
+    score: signedScore.abs().reduce(ee.Reducer.max()).rename('score').clip(gaza),
+    effectVV: effect.select('VV').rename('deltaVV').clip(gaza),
+    effectVH: effect.select('VH').rename('deltaVH').clip(gaza),
+    candidate: qualified.reduce(ee.Reducer.max()).toByte().rename('candidate')
+      .updateMask(valid).clip(gaza),
+    valid: valid.clip(gaza),
+    support: support,
+    count: after.count,
+    signedScore: signedScore
+  };
+}
+function sarAnalysis(fixedGrid) {
+  var reference = sarSummary(sarConfig.reference, fixedGrid);
+  var windows = [null, sarSummary(sarConfig.windows[1], fixedGrid),
+    sarSummary(sarConfig.windows[2], fixedGrid)];
+  return {
+    reference: reference,
+    windows: windows,
+    // T0 is not an evaluated change state: no fabricated zero baseline.
+    changes: [null, sarCompare(reference, windows[1]), sarCompare(reference, windows[2])],
+    direct: sarCompare(windows[1], windows[2])
+  };
+}
+
+// Build each data family only when requested. No regional reduction on map events.
+function allValid(images) {
+  var common = images[0].unmask(0, false);
+  images.slice(1).forEach(function(image) { common = common.and(image.unmask(0, false)); });
+  return common.clip(gaza);
+}
+function candidateTransitions(before, after, common) {
+  return before.multiply(0).where(before.and(after), 1)
+    .where(before.not().and(after), 2).where(before.and(after.not()), 3)
+    .toByte().rename('transition').updateMask(common);
+}
+var caches = {preview: {}, analysis: {}};
+function getSurface(fixedGrid) {
+  var cache = fixedGrid ? caches.analysis : caches.preview;
+  if (!cache.surface) {
+    var optical = sources.map(function(source) { return opticalEpoch(source, fixedGrid); });
+    var land10 = worldCover.neq(80).clip(gaza);
+    var landWeight = fixedGrid ? gridMean(land10.toFloat()) : land10.toFloat();
+    cache.surface = {optical: optical, landWeight: landWeight,
+      land: landWeight.gt(0),
+      coverCommon: allValid(optical.map(function(o) { return o.coverValid; })).and(landWeight.gt(0)),
+      ndviCommon: allValid(optical.map(function(o) { return o.ndviValid; })).and(landWeight.gt(0))};
+  }
+  return cache.surface;
+}
+function getUrbanWeight(fixedGrid) {
+  var cache = fixedGrid ? caches.analysis : caches.preview;
+  if (!cache.urban) {
+    // Union the two 10 m binary maps BEFORE aggregation. Probability is not a
+    // building fraction. Missing 2023 DW adds no new urban cells to WorldCover.
+    var prewar = getSurface(false).optical[0].cover.eq(2).unmask(0, false);
+    var urban10 = worldCover.eq(50).or(prewar).and(worldCover.neq(80))
+      .setDefaultProjection(worldCover.projection()).clip(gaza);
+    cache.urban = fixedGrid ? gridMean(urban10.toFloat()) : urban10.toFloat();
+  }
+  return cache.urban;
+}
+function getSeason(fixedGrid) {
+  var cache = fixedGrid ? caches.analysis : caches.preview;
+  if (!cache.season) {
+    var surface = getSurface(fixedGrid);
+    var items = epochs.map(function(epoch, i) {
+      var period = seasonPeriod(epoch, i), window = s2.filterDate(period.start, period.end);
+      var current = clearDayNdviPeriod(window, fixedGrid);
+      var item = seasonalEpoch(period, {ndvi: current.ndvi, ndviValid: current.valid}, fixedGrid);
+      item.current = current; item.period = period;
+      item.background = rgbComposite({window: window});
+      return item;
+    });
+    cache.season = {items: items, common: allValid(items.map(function(item) { return item.valid; })).and(surface.land)};
+  }
+  return cache.season;
+}
+function getRadar(fixedGrid) {
+  var cache = fixedGrid ? caches.analysis : caches.preview;
+  if (!cache.radar) {
+    var radar = sarAnalysis(fixedGrid);
+    radar.common = allValid([radar.changes[1].valid, radar.changes[2].valid, radar.direct.valid]);
+    radar.transition = candidateTransitions(radar.changes[1].candidate, radar.changes[2].candidate, radar.common);
+    cache.radar = radar;
+  }
+  return cache.radar;
+}
+function getPair(fixedGrid) {
+  var cache = fixedGrid ? caches.analysis : caches.preview;
+  if (!cache.pair) {
+    var images = sources.map(function(source) { return radarComposite(source, fixedGrid); });
+    cache.pair = {images: images,
+      common: allValid(images.map(function(image) { return image.mask().reduce(ee.Reducer.min()); })),
+      deltas: [null, images[1].subtract(images[0]), images[2].subtract(images[1])]};
+  }
+  return cache.pair;
+}
+function surfaceDisplayClass(image) {
+  // Raw 0 is a valid but uncertain classification, not missing data. Both raw
+  // 0 and 3 belong to the same display group BEFORE any change is detected.
+  return image.where(image.eq(0), 3).toByte().rename('display_class');
+}
+function pairCoverComparison(before, after, vvDelta, common) {
+  var previous = surfaceDisplayClass(before);
+  var current = surfaceDisplayClass(after);
+  var changed = previous.eq(current).not().updateMask(common).rename('cover_changed');
+  // Destination 0 means an unchanged DISPLAY group, never a raw class-0 state.
+  var destination = current.where(changed.not(), 0).updateMask(common).rename('destination');
+  var vvGroup = vvDelta.multiply(0).where(vvDelta.gte(3), 1).where(vvDelta.lte(-3), 2)
+    .toByte().updateMask(common).rename('vv_group');
+  return {changed: changed, destination: destination, vvGroup: vvGroup};
+}
+function pairOutline(flag, common) {
+  // Display only: the inner one-pixel boundary never expands the SAR region.
+  // Suppress edges next to missing data; no erosion enters area statistics.
+  var valid = common.unmask(0, false).gt(0);
+  var binary = flag.unmask(0, false).and(valid);
+  var kernel = {radius: 1, kernelType: 'square', units: 'pixels', iterations: 1};
+  return binary.and(binary.focalMin(kernel).not()).and(valid.focalMin(kernel)).selfMask();
+}
+function getPairCover(fixedGrid) {
+  var cache = fixedGrid ? caches.analysis : caches.preview;
+  if (!cache.pairCover) {
+    var surface = getSurface(fixedGrid), pair = getPair(fixedGrid);
+    var common = allValid([surface.coverCommon, pair.common]).and(surface.land);
+    var comparisons = [null];
+    [1, 2].forEach(function(i) {
+      comparisons[i] = pairCoverComparison(surface.optical[i - 1].cover,
+        surface.optical[i].cover, pair.deltas[i].select('VV'), common);
+    });
+    cache.pairCover = {common: common, comparisons: comparisons,
+      baseline: surfaceDisplayClass(surface.optical[0].cover).updateMask(common)};
+  }
+  return cache.pairCover;
+}
+var modeItems = ['地表被覆', '同季節の植生変化', 'SAR変化（長期参照）', '停戦後の変化', 'SAR差＋地表被覆変化', 'SAR差（12日ペア）', '自然色（合成）'];
+function modeKey(label) { return ['cover', 'season', 'sar', 'post', 'pairCover', 'pair', 'rgb'][modeItems.indexOf(label)]; }
+var pairCoverSarGroups = [
+  {code: 1, name: 'VV上昇 ≥ +3 dB', color: '#b2182b'},
+  {code: 2, name: 'VV低下 ≤ −3 dB', color: '#2166ac'},
+  {code: 0, name: '−3 < VV差 < +3 dB', color: '#ccd1d7'}
+];
+// Display colors only; candidate masks and area calculations are unchanged.
+var sarCandidateColor = '#e63946';
+var sarOutsideColor = '#e4e7ec';
+var sarDifferenceViz = {min: -6, max: 6, palette: ['2166ac', 'f7f7f7', 'b2182b']};
+var transitionClasses = [
+  {code: 1, name: '両時点で候補', color: sarCandidateColor},
+  {code: 2, name: '新たに候補', color: '#b89a60'},
+  {code: 3, name: '候補条件から外れた', color: '#6f83a8'},
+  {code: 0, name: '両時点とも非該当', color: '#d2cdc0'}
+];
+function dateLabel(date) {
+  var day = date.slice(0, 10).replace(/-/g, '/');
+  return date.length > 10 ? day + ' ' + date.slice(11, 16) : day;
+}
+function periodLabel(period) { return dateLabel(period.start) + '–' + dateLabel(period.end) + ' 未満 UTC'; }
+function siteGeometry(site) { return ee.Geometry.Point([site.lon, site.lat]).buffer(site.radius, 1).intersection(gaza, 1); }
+function formatHa(value) { return typeof value === 'number' && isFinite(value) ? value.toFixed(1) : '欠測'; }
+function surfaceDisplayValues(values, epochIndex) {
+  var prefix = 't' + epochIndex + '_c';
+  return classes.map(function(item) {
+    var value = values[prefix + item.code];
+    if (item.code !== 3) return value;
+    var other = values[prefix + '0'];
+    return typeof value === 'number' && isFinite(value) && typeof other === 'number' && isFinite(other) ? value + other : null;
+  });
+}
+function addLegend(parent, name, color) {
+  parent.add(ui.Panel([ui.Label('', {backgroundColor: color, border: '1px solid #bdc5cc', padding: '7px', margin: '2px 6px 2px 0'}),
+    ui.Label(name, {fontSize: '11px', margin: '3px 0'})], ui.Panel.Layout.flow('horizontal')));
+}
+function addSarDifferenceLegend(parent) {
+  ['VV低下（−6 dB）', '差が小さい（0 dB）', 'VV上昇（+6 dB）'].forEach(function(name, i) {
+    addLegend(parent, name, '#' + sarDifferenceViz.palette[i]);
+  });
+}
+function addOutlineLegend(parent, name, color) {
+  parent.add(ui.Panel([ui.Label('', {backgroundColor: '#ffffff', border: '2px solid ' + color,
+    padding: '6px', margin: '2px 6px 2px 0'}),
+    ui.Label(name, {fontSize: '11px', margin: '3px 0'})], ui.Panel.Layout.flow('horizontal')));
+}
+function note(parent, text, color) { parent.add(ui.Label(text, {fontSize: '11px', color: color || '#455568', whiteSpace: 'pre-wrap'})); }
+function chart(parent, title, labels, series, rows, stacked, unit) {
+  note(parent, title);
+  var table = {cols: [{id: 'x', label: '区分', type: 'string'}].concat(series.map(function(s, i) {
+    return {id: 's' + i, label: s.name, type: 'number'};
+  })), rows: labels.map(function(label, i) {
+    return {c: [{v: label}].concat(rows[i].map(function(value) {
+      return {v: value === undefined ? null : value, f: formatHa(value) + (unit || ' ha')};
+    }))};
+  })};
+  parent.add(ui.Chart(table).setChartType('ColumnChart').setOptions({isStacked: stacked,
+    colors: series.map(function(s) { return s.color; }), height: 240,
+    legend: {position: 'bottom', textStyle: {fontSize: 10}},
+    chartArea: {left: 55, right: 12, top: 12, bottom: 68},
+    hAxis: {textStyle: {fontSize: 10}}, vAxis: {title: unit || '面積 (ha)'}}));
+}
+function makeStatistics(key) {
+  var surface = getSurface(true);
+  var ha = ee.Image.pixelArea().divide(10000);
+  var landHa = ha.multiply(surface.landWeight);
+  var bands = [landHa.rename('land_ha')];
+  function area(image, mask, weight, name) {
+    // Treat common coverage as a numeric gate. updateMask(mask) can replace a
+    // fractional boundary mask, making a subset appear larger than the domain.
+    // Zero here means no contribution; common_ha separately distinguishes no data.
+    bands.push(image.unmask(0, false).multiply(mask.unmask(0, false)).multiply(weight).rename(name));
+  }
+  if (key === 'cover' || key === 'rgb') {
+    area(ee.Image.constant(1), surface.coverCommon, landHa, 'common_ha');
+    epochs.forEach(function(epoch, i) {
+      [0, 1, 2, 3, 4].forEach(function(code) { area(surface.optical[i].cover.eq(code), surface.coverCommon, landHa, 't' + i + '_c' + code); });
+    });
+  } else if (key === 'season') {
+    var season = getSeason(true);
+    area(ee.Image.constant(1), season.common, landHa, 'common_ha');
+    season.items.forEach(function(item, i) {
+      area(item.eligible, season.common, landHa, 't' + i + '_eligible');
+      area(item.decline, season.common, landHa, 't' + i + '_decline');
+      area(item.delta, season.common, landHa, 't' + i + '_delta_ha');
+      area(item.current.valid, surface.land, landHa, 't' + i + '_current_valid_ha');
+      area(item.years.gte(settings.minSeasonYears), surface.land, landHa, 't' + i + '_reference_valid_ha');
+    });
+  } else if (key === 'pairCover') {
+    var joint = getPairCover(true);
+    area(ee.Image.constant(1), joint.common, landHa, 'common_ha');
+    [1, 2].forEach(function(i) {
+      var comparison = joint.comparisons[i], prefix = 'joint_p' + i + '_';
+      area(comparison.changed, joint.common, landHa, prefix + 'changed');
+      area(comparison.changed.not(), joint.common, landHa, prefix + 'unchanged');
+      // 4 changed destination groups + unchanged, crossed with 3 disjoint VV
+      // groups. Sum of these 15 unmodified region areas equals common_ha.
+      [1, 2, 3, 4, 0].forEach(function(destination) {
+        pairCoverSarGroups.forEach(function(group) {
+          var flag = comparison.destination.eq(destination).and(comparison.vvGroup.eq(group.code));
+          area(flag, joint.common, landHa, prefix + 'c' + destination + '_v' + group.code);
+        });
+      });
+    });
+  } else {
+    var urbanHa = ha.multiply(getUrbanWeight(true));
+    area(ee.Image.constant(1), getUrbanWeight(true).gt(0), urbanHa, 'urban_ha');
+    if (key === 'pair') {
+      var pair = getPair(true);
+      area(ee.Image.constant(1), pair.common, urbanHa, 'common_ha');
+      [1, 2].forEach(function(i) {
+        var delta = pair.deltas[i];
+        area(delta.select('VV'), pair.common, urbanHa, 'p' + i + '_vv_ha');
+        [2, 3, 4].forEach(function(threshold) {
+          area(delta.abs().reduce(ee.Reducer.max()).gte(threshold), pair.common, urbanHa, 'p' + i + '_db' + threshold);
+        });
+      });
+    } else {
+      var radar = getRadar(true);
+      area(ee.Image.constant(1), radar.common, urbanHa, 'common_ha');
+      [1, 2].forEach(function(i) {
+        area(radar.changes[i].candidate, radar.common, urbanHa, 't' + i + '_candidate');
+        area(radar.changes[i].score, radar.common, urbanHa, 't' + i + '_score_ha');
+      });
+      transitionClasses.forEach(function(item) { area(radar.transition.eq(item.code), radar.common, urbanHa, 'tr' + item.code); });
+      area(radar.direct.candidate, radar.common, urbanHa, 'direct_candidate');
+      area(radar.direct.effectVV, radar.common, urbanHa, 'direct_vv_ha');
+    }
+  }
+  return ee.Image.cat(bands);
+}
+function renderStatistics(parent, values, site, key) {
+  note(parent, site.name + '｜半径 ' + site.radius / 1000 + ' km ∩ ガザ地区');
+  var common = values.common_ha;
+  if (typeof common !== 'number' || common <= 0) {
+    note(parent, '比較条件を満たす共通観測がありません。0変化を意味しません。');
+    return;
+  }
+  note(parent, (key === 'cover' || key === 'rgb' || key === 'season' || key === 'pairCover' ? '共通陸域 ' : '共通人工面（被覆率加重） ') + formatHa(common) + ' ha');
+  if (key === 'cover' || key === 'rgb') {
+    note(parent, '全陸域 ' + formatHa(values.land_ha) + ' ha。「裸地・瓦礫・その他」は判別保留を含み，瓦礫の確定ではありません。');
+    chart(parent, '地表被覆の面積内訳（SAR判定から独立）', epochs.map(function(e) { return e.label; }), classes,
+      epochs.map(function(e, i) { return surfaceDisplayValues(values, i); }), true);
+  } else if (key === 'season') {
+    chart(parent, '同季節基準の植生と，そこから0.20超低下した範囲', epochs.map(function(e) { return e.label; }),
+      [{name: '同季節基準の植生', color: '#7fa674'}, {name: 'NDVI低下候補', color: '#b24d35'}],
+      epochs.map(function(e, i) { return [values['t' + i + '_eligible'], values['t' + i + '_decline']]; }), false);
+    epochs.forEach(function(e, i) {
+      var eligible = values['t' + i + '_eligible'];
+      note(parent, e.label + '：基準植生内の低下 ' + (eligible > 0 ? (100 * values['t' + i + '_decline'] / eligible).toFixed(1) + '%' : '対象なし') + '。陸域平均偏差 ' + (values['t' + i + '_delta_ha'] / common).toFixed(3));
+      note(parent, '有効観測範囲：今回 ' + formatHa(values['t' + i + '_current_valid_ha']) +
+        ' ha／過去基準 ' + formatHa(values['t' + i + '_reference_valid_ha']) + ' ha');
+    });
+    note(parent, '基準植生は季節ごとに異なります。樹木本数・農地消失率や，低下原因を示す値ではありません。');
+  } else if (key === 'pairCover') {
+    [1, 2].forEach(function(i) {
+      var prefix = 'joint_p' + i + '_';
+      var destinationCodes = [1, 2, 3, 4, 0];
+      chart(parent, (i === 1 ? '戦前→停戦後' : '停戦後→直近') + '｜被覆変化先 × VV差',
+        ['植生へ', '人工面へ', '裸地等へ', '水面へ', '被覆不変'], pairCoverSarGroups,
+        destinationCodes.map(function(code) { return pairCoverSarGroups.map(function(group) {
+          return values[prefix + 'c' + code + '_v' + group.code];
+        }); }), true);
+      note(parent, '被覆区分の変化 ' + formatHa(values[prefix + 'changed']) + ' ha／不変 ' +
+        formatHa(values[prefix + 'unchanged']) + ' ha。両者の合計が共通陸域です。');
+    });
+    note(parent, '4表示区分へまとめてから変化を判定。裸地様と判別保留の間だけの変化は「被覆不変」です。');
+    note(parent, '統計は輪郭化前の領域を集計。全陸域が対象で，基準人工面の外に生じた変化も含みます。');
+    note(parent, 'VV上昇・低下は被害・復旧を確定しません。S1A→S1Dの衛星間差と直近の豪雨の影響は未分離です。', '#925217');
+  } else if (key === 'pair') {
+    chart(parent, '12日ペア合成間の変化面積・閾値感度', ['戦前→停戦後', '停戦後→直近'],
+      [{name: '2 dB以上', color: '#b3cde3'}, {name: '3 dB以上', color: '#6497c3'}, {name: '4 dB以上', color: '#2166ac'}],
+      [1, 2].map(function(i) { return [2, 3, 4].map(function(t) { return values['p' + i + '_db' + t]; }); }), false);
+    note(parent, 'VV平均差：' + (values.p1_vv_ha / common).toFixed(2) + ' / ' + (values.p2_vv_ha / common).toFixed(2) + ' dB。感度幅は信頼区間ではありません。');
+  } else {
+    chart(parent, '長期参照からの反復支持候補（T0は評価対象外）', ['停戦後60日', '直近60日'],
+      [{name: '候補', color: sarCandidateColor}], [[values.t1_candidate], [values.t2_candidate]], false);
+    chart(parent, '候補の遷移：停戦後→直近', ['共通人工面'], transitionClasses,
+      [transitionClasses.map(function(c) { return values['tr' + c.code]; })], true);
+    note(parent, '60日窓同士の直接変化候補 ' + formatHa(values.direct_candidate) + ' ha。VV平均差 ' + (values.direct_vv_ha / common).toFixed(2) + ' dB。');
+    note(parent, '候補から外れた面積は撤去・復旧量ではありません。両時点で候補でも，間の期間や瓦礫の残存は未確認です。');
+  }
+  if (key === 'sar' || key === 'post' || key === 'pair') {
+    note(parent, '基準人工面 ' + formatHa(values.urban_ha) + ' ha。2021建成地と2023年人工面の和集合を被覆率で加重。建物・瓦礫の実面積ではありません。');
+    note(parent, 'S1A→S1Dの衛星間差は未補正。直近は豪雨後の撮像を含みます。', '#925217');
+  }
+}
+
+var side = ui.Panel({style: {width: '370px', padding: '12px'}});
+side.add(ui.Label('ガザ地区｜地表と変化を分けて比較', {fontWeight: 'bold', fontSize: '18px'}));
+var status = ui.Label('撮像データを確認中…', {fontSize: '11px', color: '#234968'});
+side.add(status);
+var maps = [], titles = [];
+epochs.forEach(function() {
+  var map = ui.Map();
+  map.setOptions('ROADMAP');
+  map.setControlVisibility({all: false, zoomControl: true, scaleControl: true});
+  var title = ui.Label('', {position: 'top-center', fontWeight: 'bold', fontSize: '11px',
+    backgroundColor: '#ffffff', whiteSpace: 'pre', padding: '4px 6px'});
+  map.add(title); maps.push(map); titles.push(title);
+});
+var linker = ui.Map.Linker(maps, 'change-bounds');
+ui.root.widgets().reset([side, ui.Panel(maps, ui.Panel.Layout.flow('horizontal'), {stretch: 'both'})]);
+ui.root.setLayout(ui.Panel.Layout.flow('horizontal'));
+
+function start(pairProblems) {
+  var activeSite = sites[0], busy = false;
+  var result = ui.Panel(), legend = ui.Panel(), explanation = ui.Label('', {fontSize: '11px', whiteSpace: 'pre-wrap'});
+  var overlayLayers = [], pairCoverLayers = [], pairContourLayers = [];
+  var mode = ui.Select({items: modeItems, value: modeItems[0], onChange: function() { result.clear(); draw(); }});
+  var siteSelect = ui.Select({items: sites.map(function(s) { return s.name; }), value: activeSite.name,
+    onChange: function(name) {
+      sites.forEach(function(s) { if (s.name === name) activeSite = s; });
+      maps.forEach(function(map) { map.setCenter(activeSite.lon, activeSite.lat, activeSite.zoom); });
+      result.clear(); draw();
+    }});
+  var exact = ui.Checkbox({label: '選択地点を20 m解析結果で表示', value: false, onChange: draw});
+  var labels = ui.Checkbox({label: '地図内の説明を表示', value: true, onChange: function(shown) {
+    titles.forEach(function(title) { title.style().set('shown', shown); });
+  }});
+  var opacity = ui.Slider({min: 0, max: 100, value: 15, step: 1, style: {stretch: 'horizontal'},
+    onChange: function(value) { overlayLayers.forEach(function(layer) { layer.setOpacity(1 - value / 100); }); }});
+  var coverChangeShown = ui.Checkbox({label: '被覆変化の面色を表示', value: true, onChange: function(shown) {
+    pairCoverLayers.forEach(function(layer) { layer.setShown(shown); });
+  }});
+  var sarOutlineShown = ui.Checkbox({label: 'SAR輪郭を表示（VV差 ±3 dB以上）', value: true, onChange: function(shown) {
+    pairContourLayers.forEach(function(layer) { layer.setShown(shown); });
+  }});
+  var jointControls = ui.Panel({widgets: [coverChangeShown, sarOutlineShown], style: {shown: false}});
+  var statsButton = ui.Button({label: 'この地点・指標を集計', onClick: aggregate});
+  side.add(siteSelect).add(mode).add(jointControls).add(exact).add(labels);
+  var opacityBox = ui.Panel();
+  note(opacityBox, '変化レイヤーの透明度（0%＝不透明）'); opacityBox.add(opacity);
+  side.add(opacityBox).add(explanation).add(legend).add(statsButton).add(result);
+  var methods = ui.Panel({style: {shown: false}});
+  side.add(ui.Checkbox({label: '方法・注意点・出典', onChange: function(show) { methods.style().set('shown', show); }})).add(methods);
+  [
+    '地表被覆：NDVI≥0.30を植生。人工面・裸地様・水はDW平均確率≥0.50かつ単独最多。表示では裸地様とその他・判別保留を灰ベージュの1区分に統合。SARによる上書きはありません。DWの人工面は健全な建物を意味しません。',
+    '光学はcs≥0.65とSCL品質マスク，有効2日以上。自然色のみ1日以上。植生解析はDW・SARの欠測から独立しています。',
+    '同季節：候補48日から画素ごとにcsが高い異なる2日を選択。同点は早い日。2017–2022年の同暦48日にも同じ選択を適用し，有効4年以上の年別値の中央値を基準にします。NDVI最大値による選択ではありません。基準NDVI≥0.30で0.20超低下を候補とします。',
+    'SAR補助解析：戦前1年≥20日と評価60日≥5日。日別dB平均差を標準誤差で割ったPWTT型スコア（SE下限0.5 dB）。同一偏波で|差|≥3 dB・|スコア|≥3・同方向の3 dB逸脱が60%以上の日にある場合を候補とします。',
+    'スコアは被害確率・有意確定ではありません。60日窓は停戦当日の状態ではなく，その期間の代表状態です。A/D衛星間差，水分変化，残存スペックルの影響は残ります。',
+    '長期参照の赤は独立したSAR変化候補です。瓦礫量・撤去量・建物数・高さは算出しません。高解像度画像との独立精度検証は未実施です。',
+    'SAR差＋地表被覆変化：通常のS2期間の4表示区分で変化を判定し，変化後の区分色で表示。12日ペア間のVV差が+3 dB以上／−3 dB以下の領域は赤／青の内側輪郭を重ねます。全3時点の光学・SAR共通陸域が対象。輪郭は表示専用で，集計は元の領域から計算します。',
+    '各指標で比較に必要な時点の共通範囲を固定。面積はEPSG:32636・20 m。概観は縮尺依存のため厳密な面積確認には20 m表示を使用。集計は選択地点の固定円内のみ。'
+  ].forEach(function(text) { note(methods, text); });
+  [
+    ['PWTT 原著', 'https://doi.org/10.1016/j.rse.2025.115025'],
+    ['FAO／UNOSATの歴史的NDVI比較', 'https://unitar.org/results-evidence-learning/cropland-damage-assessment-space-gaza-strip'],
+    ['Dynamic World', 'https://developers.google.com/earth-engine/datasets/catalog/GOOGLE_DYNAMICWORLD_V1'],
+    ['Sentinel-1衛星間較正', 'https://sar-mpc.eu/about/faq/'],
+    ['UNEPの瓦礫推計方法', 'https://www.unep.org/en/what-we-do/waste/sustainable-debris-management/sustainable-debris-management-gaza'],
+    ['OCHA 2026年11月の豪雨', 'https://www.ochaopt.org/content/humanitarian-situation-report-heavy-rains-gaza-strip-8-november-2026']
+  ].forEach(function(item) { methods.add(ui.Label(item[0], {fontSize: '11px', color: '#235c96'}, item[1])); });
+  if (pairProblems.length) note(methods, '12日ペア検証：' + pairProblems.join(' / '), '#9b3030');
+  var backgrounds = sources.map(rgbComposite);
+  function draw() {
+    var key = modeKey(mode.getValue()), fixed = exact.getValue();
+    var sarMode = key === 'sar' || key === 'post' || key === 'pair';
+    var jointMode = key === 'pairCover';
+    var surface = getSurface(fixed), geometry = siteGeometry(activeSite);
+    var urban, radar, season, pair, joint;
+    if (key === 'sar' || key === 'post') { radar = getRadar(fixed); urban = getUrbanWeight(fixed); }
+    if (key === 'pair' && !pairProblems.length) { pair = getPair(fixed); urban = getUrbanWeight(fixed); }
+    if (jointMode && !pairProblems.length) joint = getPairCover(fixed);
+    if (key === 'season') season = getSeason(fixed);
+    overlayLayers = []; pairCoverLayers = []; pairContourLayers = []; legend.clear();
+    jointControls.style().set('shown', jointMode);
+    opacity.setDisabled(key === 'cover' || key === 'rgb');
+    opacityBox.style().set('shown', key !== 'cover' && key !== 'rgb');
+    statsButton.setDisabled(busy || ((key === 'pair' || jointMode) && pairProblems.length > 0));
+    if (key === 'cover' || key === 'rgb') {
+      classes.forEach(function(c) { addLegend(legend, c.name, c.color); });
+      explanation.setValue('地表被覆とSAR変化は別の指標です。テラコッタは建物の残存・健全性を示しません。「裸地・瓦礫・その他」は土・砂・瓦礫などと判別保留をまとめた表示です。');
+    } else if (key === 'season') {
+      addLegend(legend, 'NDVI低下（−0.4）', '#b24d35');
+      addLegend(legend, '基準と同程度（0）', '#f3f0e8');
+      addLegend(legend, 'NDVI上昇（+0.4）', '#25854c');
+      explanation.setValue('候補48日から場所ごとに雲の少ない2日を選択し，2017–2022年の同季節基準と比較します。NDVI差 −0.4〜+0.4。必要な観測が不足する場所は灰色です。');
+    } else if (key === 'sar') {
+      addLegend(legend, '複数観測で支持されたSAR変化候補', sarCandidateColor);
+      addLegend(legend, '候補条件に非該当（共通観測内）', '#ffffff');
+      explanation.setValue('戦前1年に対する60日窓の変化。T0は評価対象外。A→D衛星間差は未補正，直近は豪雨後を含みます。');
+    } else if (key === 'post') {
+      note(legend, '中央：60日窓の直接VV差');
+      addSarDifferenceLegend(legend);
+      note(legend, '右：候補の遷移');
+      transitionClasses.forEach(function(c) { addLegend(legend, c.name, c.color); });
+      explanation.setValue('中央＝60日窓同士の直接VV差（青 −6〜赤 +6 dB）。右＝長期参照からの候補の遷移。条件外化は撤去ではありません。A→D未補正。');
+    } else if (jointMode) {
+      note(legend, '面色：変化後の被覆区分（左は戦前の被覆）');
+      classes.forEach(function(c) { addLegend(legend, c.name, c.color); });
+      addLegend(legend, '被覆区分が不変（共通観測内）', '#f7f7f7');
+      addOutlineLegend(legend, 'VV上昇 ≥ +3 dB（輪郭）', '#b2182b');
+      addOutlineLegend(legend, 'VV低下 ≤ −3 dB（輪郭）', '#2166ac');
+      addLegend(legend, '共通観測なし', missingColor);
+      addLegend(legend, '陸域の外（対象外）', sarOutsideColor);
+      explanation.setValue(pairProblems.length ? '12日ペアの実メタデータが不成立です。代替画像へ置換しません。' :
+        '中央＝戦前→停戦後，右＝停戦後→直近。面色は被覆が変わった場所だけ，赤青の輪郭はVV差。被覆が不変でもSAR輪郭は表示し，二つの指標を重ねて照合します。');
+    } else {
+      if (!pairProblems.length) addSarDifferenceLegend(legend);
+      explanation.setValue(pairProblems.length ? '12日ペアの実メタデータが不成立です。代替画像へ置換しません。' : '中央＝T0→T1，右＝T1→T2のVV差。青 −6〜赤 +6 dB。A→D衛星間差は未補正。');
+    }
+    if (sarMode && urban) addLegend(legend, '基準人工面の外（対象外）', sarOutsideColor);
+    maps.forEach(function(map, i) {
+      var layers = [], caption = epochs[i].label, mask;
+      function layer(image, viz, name, overlay) {
+        var display = fixed ? image.clip(geometry) : image;
+        var item = ui.Map.Layer(display, viz, name, true, overlay ? 1 - opacity.getValue() / 100 : 1);
+        layers.push(item); if (overlay) overlayLayers.push(item);
+        return item;
+      }
+      if (jointMode) {
+        layer(ee.Image.constant(1).clip(gaza), {palette: [sarOutsideColor.slice(1)]}, '陸域外・対象外', false);
+        if (joint) layer(joint.common.selfMask(), {palette: ['f7f7f7']}, '共通観測陸域（被覆不変の背景）', false);
+      } else if (sarMode && i > 0) {
+        // Opaque display underlays keep RGB out even at 100% overlay transparency.
+        layer(ee.Image.constant(1).clip(gaza), {palette: [sarOutsideColor.slice(1)]}, 'SAR表示背景', false);
+        if (urban) layer(urban.gt(0).selfMask(), {palette: ['ffffff']}, '基準人工面', false);
+      } else if (key !== 'cover') layer(key === 'season' ? season.items[i].background : backgrounds[i], rgbViz, 'S2自然色', false);
+      if (key === 'cover') {
+        layer(surface.optical[i].cover.updateMask(surface.coverCommon), {min: 0, max: 4, palette: ['b7b1a6', '25854c', 'c46d3b', 'b7b1a6', '409db5']}, '地表被覆', false);
+        mask = surface.coverCommon;
+      } else if (key === 'season') {
+        layer(season.items[i].delta.updateMask(season.common), {min: -0.4, max: 0.4, palette: ['b24d35', 'f3f0e8', '25854c']}, '同季節NDVI偏差', true);
+        mask = season.common;
+      } else if (key === 'sar') {
+        if (i > 0) {
+          layer(radar.changes[i].candidate.updateMask(radar.common).updateMask(urban.gt(0)).selfMask(), {palette: [sarCandidateColor.slice(1)]}, '反復支持SAR候補', true);
+          mask = radar.common.or(urban.eq(0));
+          caption += '\nSAR ' + periodLabel(sarConfig.windows[i]);
+        } else caption += '\nSAR参照 ' + periodLabel(sarConfig.reference) + '\nT0の候補面積は評価対象外';
+      } else if (key === 'post') {
+        if (i === 1) layer(radar.direct.effectVV.updateMask(radar.common).updateMask(urban.gt(0)), sarDifferenceViz, '60日窓の直接VV差', true);
+        if (i === 2) layer(radar.transition.updateMask(urban.gt(0)), {min: 0, max: 3, palette: ['d2cdc0', sarCandidateColor.slice(1), 'b89a60', '6f83a8']}, '候補の遷移', true);
+        if (i > 0) mask = radar.common.or(urban.eq(0));
+        caption = i === 0 ? '戦前の自然色' : i === 1 ? '停戦後→直近：直接VV差' : '停戦後→直近：候補の遷移';
+        if (i > 0) caption += '\nT1 ' + periodLabel(sarConfig.windows[1]) + '\nT2 ' + periodLabel(sarConfig.windows[2]);
+      } else if (jointMode) {
+        if (joint) {
+          mask = joint.common;
+          if (i === 0) {
+            layer(joint.baseline, {min: 1, max: 4, palette: ['25854c', 'c46d3b', 'b7b1a6', '409db5']}, '戦前の4区分被覆', false);
+            caption = '戦前の地表被覆';
+          } else {
+            var comparison = joint.comparisons[i];
+            var face = layer(comparison.destination.selfMask(), {min: 1, max: 4, palette: ['25854c', 'c46d3b', 'b7b1a6', '409db5']}, '変化後の地表被覆（4区分）', true);
+            face.setShown(coverChangeShown.getValue()); pairCoverLayers.push(face);
+            pairCoverSarGroups.slice(0, 2).forEach(function(group) {
+              var edge = pairOutline(comparison.vvGroup.eq(group.code), joint.common);
+              var contour = layer(edge, {palette: [group.color.slice(1)]}, group.name + '（内側輪郭）', true);
+              contour.setShown(sarOutlineShown.getValue()); pairContourLayers.push(contour);
+            });
+            caption = (i === 1 ? '戦前→停戦後' : '停戦後→直近') + '：被覆変化＋VV輪郭';
+            caption += '\nS1' + epochs[i - 1].platform + ' ' + epochs[i - 1].sar.join('・') +
+              '\n→ S1' + epochs[i].platform + ' ' + epochs[i].sar.join('・');
+          }
+        } else {
+          layer(surface.land.selfMask(), {palette: [missingColor.slice(1)]}, '12日ペア不成立', false);
+          caption += '\n12日ペアを確認できないため比較なし';
+        }
+      } else if (key === 'pair' && pair) {
+        if (i > 0) layer(pair.deltas[i].select('VV').updateMask(pair.common).updateMask(urban.gt(0)), sarDifferenceViz, '12日ペア間VV差', true);
+        mask = pair.common.or(urban.eq(0));
+        caption += '\nS1' + epochs[i].platform + ' ' + epochs[i].sar.join('・');
+        if (i > 0) caption += '\n' + (i === 1 ? 'T0→T1' : 'T1→T2');
+      }
+      if (mask) layer(mask.unmask(0, false).not().updateMask(surface.land).selfMask(), {palette: [missingColor.slice(1)]}, '観測不足', false);
+      layers.push(ui.Map.Layer(ee.FeatureCollection([ee.Feature(geometry)]).style({color: '273d50', fillColor: '00000000', width: 2}), {}, '集計範囲'));
+      map.layers().reset(layers);
+      var opticalCaption = sarMode && i > 0 ? '' : key === 'season' ?
+        '\n低雲2日合成\nS2候補 ' + dateLabel(season.items[i].period.start) + '〜\n' +
+        dateLabel(season.items[i].period.end) + ' 未満 UTC' : '\nS2 ' + periodLabel(epochs[i]);
+      titles[i].setValue(caption + opticalCaption + (fixed ? '\n選択地点：20 m解析表示' : ''));
+      titles[i].style().set('shown', labels.getValue());
+    });
+    status.setValue('地点・指標を選び，ボタンで集計します。');
+  }
+  function aggregate() {
+    if (busy) return;
+    busy = true;
+    [statsButton, siteSelect, mode, exact].forEach(function(widget) { widget.setDisabled(true); });
+    result.clear();
+    var selected = activeSite, key = modeKey(mode.getValue()), geometry = siteGeometry(selected);
+    status.setValue('集計中… ' + selected.name + '／' + mode.getValue());
+    function finish(error) {
+      busy = false;
+      [statsButton, siteSelect, mode, exact].forEach(function(widget) { widget.setDisabled(false); });
+      status.setValue(error ? '集計できませんでした。再実行できます。' : '集計結果を表示しました。');
+      if (error) { note(result, String(error), '#9b3030'); print('集計エラー', error); }
+    }
+    try {
+      var sums = makeStatistics(key).reduceRegion({reducer: ee.Reducer.sum(), geometry: geometry,
+        crs: grid.crs, crsTransform: grid.crsTransform, maxPixels: 1e7, tileScale: 4});
+      sums.evaluate(function(values, error) {
+        try {
+          if (!error) {
+            renderStatistics(result, values || {}, selected, key);
+            print('land_cover_v2 / ' + key + ' / ' + selected.name, values);
+            if (key === 'season') {
+              var season = getSeason(true);
+              print('低雲2日選択：48日候補・cs優先・同点は早いUTC日。採用日バンドは1970-01-01からの日数。', settings);
+              print('植生候補期間・画像ID（各画素の採用日は下の画像バンド）', season.items.map(function(item) {
+                return ee.Dictionary({start: item.period.start, end: item.period.end, ids: item.current.ids,
+                  references: item.references.map(function(reference) {
+                    return ee.Dictionary({year: reference.year, start: reference.start, end: reference.end,
+                      ids: reference.selection.ids});
+                  })});
+              }));
+              print('現在と過去基準の画素別採用日・有効日数', season.items.map(function(item) {
+                function selectionBands(selection) {
+                  return selection.firstDay.addBands(selection.secondDay).addBands(selection.days)
+                    .addBands(selection.selectedDays).clip(geometry);
+                }
+                return {current: selectionBands(item.current), references: item.references.map(function(reference) {
+                  return selectionBands(reference.selection).set('reference_year', reference.year);
+                })};
+              }));
+            }
+            if (key === 'sar' || key === 'post') {
+              var radar = getRadar(true);
+              print('SAR解析期間・閾値', sarConfig);
+              print('SAR採用日・画像ID（メタデータのみ）', ee.Dictionary({
+                reference: radar.reference.dates, t1: radar.windows[1].dates, t2: radar.windows[2].dates,
+                reference_ids: radar.reference.ids, t1_ids: radar.windows[1].ids, t2_ids: radar.windows[2].ids}));
+            }
+          }
+          finish(error);
+        } catch (renderError) { finish(renderError); }
+      });
+    } catch (error) { finish(error); }
+  }
+  maps.forEach(function(map) { map.setCenter(activeSite.lon, activeSite.lat, activeSite.zoom); });
+  draw();
+}
+function validatePairs(info) {
+  var problems = [];
+  info.epochs.forEach(function(record, i) {
+    var days = record.radar;
+    if (!days[0].length || !days[1].length) { problems.push(epochs[i].label + '：撮像不足'); return; }
+    var times = days.map(function(scenes) {
+      scenes.forEach(function(scene) {
+        if (typeof scene['system:time_start'] !== 'number' || !isFinite(scene['system:time_start'])) problems.push(epochs[i].label + '：撮像時刻の欠測');
+        if (scene.platform_number !== epochs[i].platform || scene.relativeOrbitNumber_start !== 94 || scene.orbitProperties_pass !== 'DESCENDING') problems.push(epochs[i].label + '：衛星・軌道不一致');
+      });
+      return Math.min.apply(null, scenes.map(function(scene) { return scene['system:time_start']; }));
+    });
+    if (Math.abs(times[1] - times[0] - 12 * 86400000) > 10 * 60000) problems.push(epochs[i].label + '：12日±10分不成立');
+    var anchor = Date.parse(epochs[i].anchor);
+    if (!isFinite(anchor)) problems.push(epochs[i].label + '：基準日時が不正');
+    if (i === 1 ? times[0] < anchor : times[1] >= anchor) problems.push(epochs[i].label + '：基準日時の方向不一致');
+  });
+  return problems;
+}
+preflight.evaluate(function(info, error) {
+  if (error || !info || !info.roi_m2) { status.setValue('境界・撮像データの取得に失敗しました。'); print('Preflight', error || info); return; }
+  print('設定と実撮像一覧（期間終端は含まない）', epochs, info.epochs);
+  var problems = validatePairs(info);
+  if (problems.length) print('12日ペア検証エラー', problems);
+  start(problems);
+});
