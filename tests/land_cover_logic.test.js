@@ -64,6 +64,10 @@ Object.keys(operators).forEach(function(name) {
   Img.prototype[name] = function(other) { return binary(this, other, operators[name]); };
 });
 Img.prototype.abs = function() { return new Img(this.values.map(Math.abs), this.names, this.masks); };
+Img.prototype.exp = function() { return new Img(this.values.map(Math.exp), this.names, this.masks); };
+Img.prototype.clamp = function(minimum, maximum) {
+  return new Img(this.values.map(function(v) { return Math.max(minimum, Math.min(maximum, v)); }), this.names, this.masks);
+};
 Img.prototype.sqrt = function() { return new Img(this.values.map(Math.sqrt), this.names, this.masks); };
 Img.prototype.round = function() { return new Img(this.values.map(Math.round), this.names, this.masks); };
 Img.prototype.not = function() { return this.eq(0); };
@@ -153,7 +157,7 @@ var context = {
 ['surfaceClass', 'seasonalDecline', 'seasonalEpoch', 'sarStandardError', 'sarQualified', 'sarCompare',
   'candidateTransitions', 'validatePairs', 'makeStatistics', 'renderStatistics', 'formatHa', 'surfaceDisplayValues',
   'seasonPeriod', 'clearDayPriority', 'selectClearDays', 'surfaceDisplayClass', 'pairCoverComparison',
-  'getPairCover', 'allValid', 'siteGeometry'].forEach(function(name) {
+  'getPairCover', 'allValid', 'siteGeometry', 'sarUrbanRgb', 'sarUrbanDifference'].forEach(function(name) {
   vm.runInNewContext(extractFunction(name), context);
 });
 function test(name, fn) { fn(); checks++; console.log('PASS ' + name); }
@@ -182,6 +186,95 @@ test('default whole-area selection uses the Gaza boundary and preserves individu
   var site = context.sites.filter(function(item) { return item.name === 'ラファ中心部'; })[0];
   assert.strictEqual(context.siteGeometry(site), clippedCircle);
   assert.deepStrictEqual(calls, [[34.2410, 31.2972], [750, 1]]);
+});
+test('SAR Urban uses linear sigma0 values after dB conversion with fixed RGB channel roles', function() {
+  var input = new Img([-10, -20], ['VV', 'VH']);
+  var result = context.sarUrbanRgb(input);
+  assert.deepStrictEqual(Array.from(result.names), ['red', 'green', 'blue']);
+  assert.strictEqual(value(result.select('red')), 0);
+  close(value(result.select('green')), 0.1);
+  close(value(result.select('blue')), 0.08);
+  result = context.sarUrbanRgb(new Img([0, -10], ['VV', 'VH']));
+  assert.strictEqual(value(result.select('red')), 1);
+  close(value(result.select('green')), 1);
+  close(value(result.select('blue')), 0.8);
+  assert.deepStrictEqual(input.values, [-10, -20], 'Display conversion must not alter source observations');
+});
+test('SAR Urban red switches around its fixed threshold and all channels are bounded', function() {
+  var threshold = 0.5 / 5.5;
+  function db(linear) { return 10 * Math.log(linear) / Math.LN10; }
+  var below = context.sarUrbanRgb(new Img([-10, db(threshold * (1 - 1e-6))], ['VV', 'VH']));
+  var above = context.sarUrbanRgb(new Img([-10, db(threshold * (1 + 1e-6))], ['VV', 'VH']));
+  assert.strictEqual(value(below.select('red')), 0);
+  assert.strictEqual(value(above.select('red')), 1);
+  var saturated = context.sarUrbanRgb(new Img([3, 0], ['VV', 'VH']));
+  saturated.values.forEach(function(v) { assert.strictEqual(v, 1); });
+  var weak = context.sarUrbanRgb(new Img([-1000, -1000], ['VV', 'VH']));
+  weak.values.forEach(function(v) { assert(v >= 0 && v <= 1); close(v, 0); });
+});
+test('SAR Urban retains missing observations rather than painting them as observed zeros', function() {
+  var missing = context.sarUrbanRgb(new Img([-10, -20], ['VV', 'VH'], [false, false]));
+  assert.deepStrictEqual(missing.masks, [false, false, false]);
+  var partial = context.sarUrbanRgb(new Img([-10, -20], ['VV', 'VH'], [false, true]));
+  assert.deepStrictEqual(partial.masks, [true, false, true], 'Channel masks follow their source polarization');
+});
+test('SAR Urban differences reject a tiny binary-red threshold crossing and clipped equal colors', function() {
+  var thresholdDb = 10 * Math.log(0.5 / 5.5) / Math.LN10;
+  var crossing = context.sarUrbanDifference(
+    new Img([-10, thresholdDb - 0.01], ['VV', 'VH']),
+    new Img([-10, thresholdDb + 0.01], ['VV', 'VH']), img(1));
+  assert.strictEqual(value(crossing.rgb.select('red')), 1);
+  assert.strictEqual(value(crossing.visible), 0, 'RGB threshold alone is not a 3 dB physical change');
+  var clipped = context.sarUrbanDifference(new Img([3, 0], ['VV', 'VH']), new Img([6, 3], ['VV', 'VH']), img(1));
+  clipped.rgb.values.forEach(function(v) { assert.strictEqual(v, 0); });
+  assert.strictEqual(value(clipped.visible), 0, 'Identical clipped RGB must not create a display-difference mark');
+});
+test('SAR Urban differences include a 3 dB change in either polarization and either direction', function() {
+  var before = new Img([-10, -20], ['VV', 'VH']);
+  [[-7, -20], [-13, -20], [-10, -17], [-10, -23]].forEach(function(values) {
+    var result = context.sarUrbanDifference(before, new Img(values, ['VV', 'VH']), img(1));
+    assert.strictEqual(value(result.visible), 1);
+    assert(result.rgb.values.some(function(v) { return v > 0; }));
+  });
+});
+test('SAR Urban difference preserves observed zero and missing common coverage as distinct states', function() {
+  var before = new Img([-10, -20], ['VV', 'VH']);
+  var zero = context.sarUrbanDifference(before, before, img(1));
+  assert.strictEqual(value(zero.visible), 0);
+  assert.strictEqual(zero.visible.masks[0], true);
+  zero.rgb.values.forEach(function(v) { assert.strictEqual(v, 0); });
+  var missing = context.sarUrbanDifference(before, new Img([-7, -20], ['VV', 'VH']), img(0));
+  assert.strictEqual(missing.visible.masks[0], false);
+  assert.deepStrictEqual(missing.rgb.masks, [false, false, false]);
+});
+test('both SAR Urban displays reuse the exact joint-cover statistics and chart values', function() {
+  var getPairCover = context.getPairCover;
+  context.getSurface = function() { return {landWeight: img(0.75)}; };
+  context.getUrbanWeight = function() { throw new Error('SAR Urban must retain the joint land denominator'); };
+  context.getPairCover = function() {
+    return {common: img(0.5), comparisons: [null,
+      context.pairCoverComparison(img(1), img(2), img(3), img(1)),
+      context.pairCoverComparison(img(2), img(0), img(-3), img(1))]};
+  };
+  try {
+    var joint = context.makeStatistics('pairCover');
+    var values = {}, charts = [];
+    joint.names.forEach(function(name, i) { values[name] = joint.values[i]; });
+    context.note = function() {};
+    context.chart = function(parent, title, labels, series, rows) { charts.push(rows); };
+    context.renderStatistics({}, values, {name: 'test', radius: 750}, 'pairCover');
+    var expected = JSON.stringify(charts);
+    ['sarUrban', 'sarUrbanDiff'].forEach(function(mode) {
+      var urban = context.makeStatistics(mode);
+      assert.deepStrictEqual(urban.names, joint.names);
+      assert.deepStrictEqual(urban.values, joint.values);
+      assert.deepStrictEqual(urban.masks, joint.masks);
+      close(value(urban.select('common_ha')), 0.015);
+      charts = [];
+      context.renderStatistics({}, values, {name: 'test', radius: 750}, mode);
+      assert.strictEqual(JSON.stringify(charts), expected);
+    });
+  } finally { context.getPairCover = getPairCover; }
 });
 
 test('surface labels use optical state only, including exact threshold and ambiguity', function() {
