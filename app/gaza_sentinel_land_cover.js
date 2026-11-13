@@ -16,6 +16,7 @@ var epochs = [
     anchor: '2026-11-12T00:00:00Z', platform: 'D', sar: ['2026-10-28', '2026-11-09']}
 ];
 var sites = [
+  {name: 'ガザ地区全域', wholeArea: true, lon: 34.39, lat: 31.43, zoom: 10},
   {name: 'ガザ市', lon: 34.454, lat: 31.511, radius: 3000, zoom: 12},
   {name: 'デイル・アル・バラ', lon: 34.350931, lat: 31.417139, radius: 3000, zoom: 12},
   {name: 'シュジャイヤ（地図リンク）', lon: 34.4705065, lat: 31.5009022, radius: 750, zoom: 14},
@@ -538,7 +539,9 @@ function dateLabel(date) {
   return date.length > 10 ? day + ' ' + date.slice(11, 16) : day;
 }
 function periodLabel(period) { return dateLabel(period.start) + '–' + dateLabel(period.end) + ' 未満 UTC'; }
-function siteGeometry(site) { return ee.Geometry.Point([site.lon, site.lat]).buffer(site.radius, 1).intersection(gaza, 1); }
+function siteGeometry(site) {
+  return site.wholeArea ? gaza : ee.Geometry.Point([site.lon, site.lat]).buffer(site.radius, 1).intersection(gaza, 1);
+}
 function formatHa(value) { return typeof value === 'number' && isFinite(value) ? value.toFixed(1) : '欠測'; }
 function surfaceDisplayValues(values, epochIndex) {
   var prefix = 't' + epochIndex + '_c';
@@ -649,7 +652,7 @@ function makeStatistics(key) {
   return ee.Image.cat(bands);
 }
 function renderStatistics(parent, values, site, key) {
-  note(parent, site.name + '｜半径 ' + site.radius / 1000 + ' km ∩ ガザ地区');
+  note(parent, site.wholeArea ? site.name : site.name + '｜半径 ' + site.radius / 1000 + ' km ∩ ガザ地区');
   var common = values.common_ha;
   if (typeof common !== 'number' || common <= 0) {
     note(parent, '比較条件を満たす共通観測がありません。0変化を意味しません。');
@@ -733,7 +736,7 @@ function start(pairProblems) {
       maps.forEach(function(map) { map.setCenter(activeSite.lon, activeSite.lat, activeSite.zoom); });
       result.clear(); draw();
     }});
-  var exact = ui.Checkbox({label: '選択地点を20 m解析結果で表示', value: false, onChange: draw});
+  var exact = ui.Checkbox({label: '選択範囲を20 m解析結果で表示', value: false, onChange: draw});
   var labels = ui.Checkbox({label: '地図内の説明を表示', value: true, onChange: function(shown) {
     titles.forEach(function(title) { title.style().set('shown', shown); });
   }});
@@ -761,7 +764,7 @@ function start(pairProblems) {
     'スコアは被害確率・有意確定ではありません。60日窓は停戦当日の状態ではなく，その期間の代表状態です。A/D衛星間差，水分変化，残存スペックルの影響は残ります。',
     '長期参照の赤は独立したSAR変化候補です。瓦礫量・撤去量・建物数・高さは算出しません。高解像度画像との独立精度検証は未実施です。',
     'SAR差＋地表被覆変化：通常のS2期間の4表示区分で変化を判定し，変化後の区分色で表示。12日ペア間のVV差が+3 dB以上／−3 dB以下の領域は赤／青の内側輪郭を重ねます。全3時点の光学・SAR共通陸域が対象。輪郭は表示専用で，集計は元の領域から計算します。',
-    '各指標で比較に必要な時点の共通範囲を固定。面積はEPSG:32636・20 m。概観は縮尺依存のため厳密な面積確認には20 m表示を使用。集計は選択地点の固定円内のみ。'
+    '各指標で比較に必要な時点の共通範囲を固定。面積はEPSG:32636・20 m。概観は縮尺依存のため厳密な面積確認には20 m表示を使用。全域選択時はガザ地区全域，個別地点では従来の固定半径内を集計します。円は地図に表示しません。'
   ].forEach(function(text) { note(methods, text); });
   [
     ['PWTT 原著', 'https://doi.org/10.1016/j.rse.2025.115025'],
@@ -885,12 +888,11 @@ function start(pairProblems) {
         if (i > 0) caption += '\n' + (i === 1 ? 'T0→T1' : 'T1→T2');
       }
       if (mask) layer(mask.unmask(0, false).not().updateMask(surface.land).selfMask(), {palette: [missingColor.slice(1)]}, '観測不足', false);
-      layers.push(ui.Map.Layer(ee.FeatureCollection([ee.Feature(geometry)]).style({color: '273d50', fillColor: '00000000', width: 2}), {}, '集計範囲'));
       map.layers().reset(layers);
       var opticalCaption = sarMode && i > 0 ? '' : key === 'season' ?
         '\n低雲2日合成\nS2候補 ' + dateLabel(season.items[i].period.start) + '〜\n' +
         dateLabel(season.items[i].period.end) + ' 未満 UTC' : '\nS2 ' + periodLabel(epochs[i]);
-      titles[i].setValue(caption + opticalCaption + (fixed ? '\n選択地点：20 m解析表示' : ''));
+      titles[i].setValue(caption + opticalCaption + (fixed ? '\n選択範囲：20 m解析表示' : ''));
       titles[i].style().set('shown', labels.getValue());
     });
     status.setValue('地点・指標を選び，ボタンで集計します。');

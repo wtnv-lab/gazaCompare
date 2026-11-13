@@ -145,7 +145,7 @@ var context = {
   projection: {}, gaza: {},
   opticalNative: function() { return {}; }
 };
-['settings', 'sarConfig', 'epochs', 'sarCandidateColor', 'transitionClasses', 'pairCoverSarGroups', 'classes'].forEach(function(name) {
+['settings', 'sarConfig', 'epochs', 'sites', 'sarCandidateColor', 'transitionClasses', 'pairCoverSarGroups', 'classes'].forEach(function(name) {
   var match = source.match(new RegExp('var ' + name + ' = ([\\s\\S]*?);\\n'));
   assert(match, 'Missing configuration: ' + name);
   vm.runInNewContext(match[0], context);
@@ -153,7 +153,7 @@ var context = {
 ['surfaceClass', 'seasonalDecline', 'seasonalEpoch', 'sarStandardError', 'sarQualified', 'sarCompare',
   'candidateTransitions', 'validatePairs', 'makeStatistics', 'renderStatistics', 'formatHa', 'surfaceDisplayValues',
   'seasonPeriod', 'clearDayPriority', 'selectClearDays', 'surfaceDisplayClass', 'pairCoverComparison',
-  'getPairCover', 'allValid'].forEach(function(name) {
+  'getPairCover', 'allValid', 'siteGeometry'].forEach(function(name) {
   vm.runInNewContext(extractFunction(name), context);
 });
 function test(name, fn) { fn(); checks++; console.log('PASS ' + name); }
@@ -162,6 +162,27 @@ function close(actual, expected) { assert(Math.abs(actual - expected) < 1e-9, ac
 function probabilities(built, bare, water) {
   return new Img([built, bare, water, 1 - built - bare - water], ['built', 'bare', 'water', 'trees']);
 }
+
+test('default whole-area selection uses the Gaza boundary and preserves individual site extents', function() {
+  var calls = [], clippedCircle = {};
+  context.ee.Geometry = {Point: function(coords) {
+    calls.push(Array.from(coords));
+    return {buffer: function(radius, error) {
+      calls.push([radius, error]);
+      return {intersection: function(boundary, intersectionError) {
+        assert.strictEqual(boundary, context.gaza);
+        assert.strictEqual(intersectionError, 1);
+        return clippedCircle;
+      }};
+    }};
+  }};
+  assert.strictEqual(context.sites[0].wholeArea, true);
+  assert.strictEqual(context.siteGeometry(context.sites[0]), context.gaza);
+  assert.strictEqual(calls.length, 0, 'Whole-area mode must not create a buffer');
+  var site = context.sites.filter(function(item) { return item.name === 'ラファ中心部'; })[0];
+  assert.strictEqual(context.siteGeometry(site), clippedCircle);
+  assert.deepStrictEqual(calls, [[34.2410, 31.2972], [750, 1]]);
+});
 
 test('surface labels use optical state only, including exact threshold and ambiguity', function() {
   assert.strictEqual(value(context.surfaceClass(img(0.30), probabilities(0.7, 0.1, 0.1))), 1);
