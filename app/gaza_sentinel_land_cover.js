@@ -18,7 +18,7 @@ var epochs = [
 // Static reference traced from the supplied Al Jazeera / AJ Labs graphic.
 // Printed date: 2026-10-12. Approximate; not a time-specific analytical mask.
 // Reproduction and fit details: docs/CONTROL_AREA_TRACE.md.
-var controlAreaTrace = {label: '提供画像の支配エリア（2026/10/12）', sourceDate: '2026-10-12', coordinates: [[
+var controlAreaTrace = {label: 'IDFの支配エリア（2026/10/12）', sourceDate: '2026-10-12', coordinates: [[
     [34.467672,31.56372], [34.491457,31.594919], [34.493616,31.593985], [34.545896,31.557394],
     [34.557149,31.54832], [34.567622,31.541513], [34.568024,31.539987], [34.566499,31.533829],
     [34.564265,31.531093], [34.55961,31.527684], [34.559051,31.52523], [34.555099,31.522043],
@@ -946,7 +946,7 @@ function start(pairProblems) {
     'SAR Urban＋被覆変化：被覆の変更先を色の輪郭で重ねます。変化領域の内部や欠測近傍に輪郭がない場合もあるため，輪郭がないことを不変とは扱いません。',
     'SAR Urban差分：表示RGBの絶対差が非0で，元のVVまたはVHの絶対差が3 dB以上の領域を紫の輪郭で示します。紫は増減の方向を示しません。RGBが飽和して同色になった変化は表示差分に含まれません。'
   ]);
-  methodSection('提供画像の支配エリア', [
+  methodSection('IDFの支配エリア', [
     '添付された地図の色付き領域を概略トレースした参照輪郭です。図中の日付表記は2026年10月12日です。現在の支配状況を独立に確認した境界ではありません。',
     '三つの地図に同じ参照輪郭を重ねます。戦前・停戦後・直近それぞれの撮像時点の支配状況を示すものではありません。\n画像の線幅・変形・文字の重なりによる位置の不確かさを含み，細部の境界判定や面積集計には使いません。'
   ]);

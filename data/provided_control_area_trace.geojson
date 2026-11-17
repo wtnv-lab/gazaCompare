@@ -5,7 +5,7 @@
       "type": "Feature",
       "properties": {
         "id": "provided_image_control_area",
-        "label": "提供画像の支配エリア（2026/10/12）",
+        "label": "IDFの支配エリア（2026/10/12）",
         "source_type": "user_provided_raster_map",
         "source_credit": "Al Jazeera / AJ Labs; graphic credits UN OCHA and National Census Data",
         "source_printed_date": "2026-10-12",
