@@ -15,6 +15,42 @@ var epochs = [
   {label: '直近', start: '2026-10-19', end: '2026-11-12',
     anchor: '2026-11-12T00:00:00Z', platform: 'D', sar: ['2026-10-28', '2026-11-09']}
 ];
+// Static reference traced from the supplied Al Jazeera / AJ Labs graphic.
+// Printed date: 2026-10-12. Approximate; not a time-specific analytical mask.
+// Reproduction and fit details: docs/CONTROL_AREA_TRACE.md.
+var controlAreaTrace = {label: '提供画像の支配エリア（2026/10/12）', sourceDate: '2026-10-12', coordinates: [[
+    [34.467672,31.56372], [34.491457,31.594919], [34.493616,31.593985], [34.545896,31.557394],
+    [34.557149,31.54832], [34.567622,31.541513], [34.568024,31.539987], [34.566499,31.533829],
+    [34.564265,31.531093], [34.55961,31.527684], [34.559051,31.52523], [34.555099,31.522043],
+    [34.554574,31.520439], [34.555105,31.518439], [34.553281,31.516916], [34.550865,31.516524],
+    [34.547368,31.512701], [34.531724,31.506785], [34.525363,31.50272], [34.512495,31.50022],
+    [34.493773,31.486613], [34.485702,31.479776], [34.48176,31.478067], [34.479593,31.478426],
+    [34.478471,31.477938], [34.473539,31.470384], [34.468558,31.465706], [34.465915,31.461691],
+    [34.453723,31.45167], [34.446486,31.443807], [34.441783,31.442517], [34.437843,31.440353],
+    [34.433816,31.435407], [34.432308,31.432284], [34.426835,31.426841], [34.424224,31.426103],
+    [34.422701,31.424182], [34.41407,31.418592], [34.413786,31.417185], [34.41204,31.415756],
+    [34.409424,31.41519], [34.407053,31.412485], [34.405326,31.412624], [34.402247,31.41103],
+    [34.398576,31.406264], [34.395679,31.404614], [34.393174,31.399977], [34.381079,31.389782],
+    [34.381396,31.388105], [34.379989,31.385608], [34.378736,31.384827], [34.374485,31.378655],
+    [34.374587,31.376995], [34.373813,31.376059], [34.374145,31.374331], [34.372002,31.372274],
+    [34.372269,31.369982], [34.370558,31.369069], [34.367744,31.369369], [34.36566,31.362806],
+    [34.367903,31.343286], [34.373949,31.305808], [34.370334,31.296353], [34.367275,31.290608],
+    [34.343069,31.278413], [34.33672,31.267634], [34.331355,31.261709], [34.32749,31.25852],
+    [34.317909,31.252026], [34.308189,31.248409], [34.293349,31.241429], [34.280607,31.229196],
+    [34.267565,31.219972], [34.24022,31.295819], [34.235567,31.296874], [34.224029,31.316218],
+    [34.218773,31.323738], [34.238462,31.33977], [34.243579,31.335377], [34.251419,31.333993],
+    [34.260076,31.329244], [34.27104,31.328516], [34.27336,31.331193], [34.281963,31.331821],
+    [34.289061,31.326408], [34.292198,31.325719], [34.312377,31.342421], [34.316291,31.342402],
+    [34.318605,31.34575], [34.330249,31.3551], [34.334034,31.367849], [34.34103,31.372517],
+    [34.346447,31.378536], [34.347945,31.385247], [34.356452,31.39528], [34.358004,31.396616],
+    [34.364258,31.397256], [34.366559,31.401946], [34.378203,31.41129], [34.387453,31.425347],
+    [34.387432,31.427361], [34.391318,31.430027], [34.392074,31.43271], [34.395177,31.43538],
+    [34.399859,31.436699], [34.403786,31.435336], [34.407672,31.438002], [34.410749,31.443358],
+    [34.40834,31.449412], [34.438598,31.475438], [34.456389,31.496152], [34.466502,31.50214],
+    [34.476581,31.511482], [34.475744,31.516853], [34.481951,31.522188], [34.48498,31.532235],
+    [34.488859,31.535569], [34.492773,31.535549], [34.499728,31.544233], [34.501266,31.546908],
+    [34.500457,31.549595], [34.491779,31.556345], [34.480856,31.553047], [34.467672,31.56372]
+  ]]};
 var sites = [
   {name: 'ガザ地区全域', wholeArea: true, lon: 34.39, lat: 31.43, zoom: 10},
   {name: 'ガザ市', lon: 34.454, lat: 31.511, radius: 3000, zoom: 12},
@@ -502,6 +538,29 @@ function surfaceDisplayClass(image) {
   // 0 and 3 belong to the same display group BEFORE any change is detected.
   return image.where(image.eq(0), 3).toByte().rename('display_class');
 }
+function bareGainComparison(before, after, common) {
+  var previous = surfaceDisplayClass(before), current = surfaceDisplayClass(after);
+  var wasBare = previous.eq(3).updateMask(common);
+  var isBare = current.eq(3).updateMask(common);
+  var gain = wasBare.not().and(isBare).rename('bare_gain');
+  return {gain: gain, loss: wasBare.and(isBare.not()).rename('bare_loss'),
+    retained: wasBare.and(isBare).rename('bare_retained'), before: wasBare, after: isBare,
+    origin: previous.where(gain.not(), 0).updateMask(common).rename('bare_origin')};
+}
+function getBareGain(fixedGrid) {
+  var cache = fixedGrid ? caches.analysis : caches.preview;
+  if (!cache.bareGain) {
+    var surface = getSurface(fixedGrid), common = surface.coverCommon;
+    var comparisons = [null];
+    [1, 2].forEach(function(i) {
+      comparisons[i] = bareGainComparison(surface.optical[i - 1].cover, surface.optical[i].cover, common);
+    });
+    // Optical classification only: SAR availability does not restrict this mode.
+    cache.bareGain = {common: common, comparisons: comparisons,
+      baseline: surfaceDisplayClass(surface.optical[0].cover).updateMask(common)};
+  }
+  return cache.bareGain;
+}
 function pairCoverComparison(before, after, vvDelta, common) {
   var previous = surfaceDisplayClass(before);
   var current = surfaceDisplayClass(after);
@@ -535,8 +594,8 @@ function getPairCover(fixedGrid) {
   }
   return cache.pairCover;
 }
-var modeItems = ['地表被覆', '同季節の植生変化', 'SAR変化（長期参照）', '停戦後の変化', 'SAR差＋地表被覆変化', 'SAR Urban差分＋被覆変化', 'SAR Urban＋被覆変化', 'SAR差（12日ペア）', '自然色（合成）'];
-function modeKey(label) { return ['cover', 'season', 'sar', 'post', 'pairCover', 'sarUrbanDiff', 'sarUrban', 'pair', 'rgb'][modeItems.indexOf(label)]; }
+var modeItems = ['地表被覆', '新たな裸地・瓦礫・その他', '同季節の植生変化', 'SAR変化（長期参照）', '停戦後の変化', 'SAR差＋地表被覆変化', 'SAR Urban差分＋被覆変化', 'SAR Urban＋被覆変化', 'SAR差（12日ペア）', '自然色（合成）'];
+function modeKey(label) { return ['cover', 'bareGain', 'season', 'sar', 'post', 'pairCover', 'sarUrbanDiff', 'sarUrban', 'pair', 'rgb'][modeItems.indexOf(label)]; }
 var sarUrbanDifferenceColor = '#6a3d9a';
 var pairCoverSarGroups = [
   {code: 1, name: 'VV上昇 ≥ +3 dB', color: '#b2182b'},
@@ -619,6 +678,18 @@ function makeStatistics(key) {
     epochs.forEach(function(epoch, i) {
       [0, 1, 2, 3, 4].forEach(function(code) { area(surface.optical[i].cover.eq(code), surface.coverCommon, landHa, 't' + i + '_c' + code); });
     });
+  } else if (key === 'bareGain') {
+    var bare = getBareGain(true);
+    area(ee.Image.constant(1), bare.common, landHa, 'common_ha');
+    [1, 2].forEach(function(i) {
+      var change = bare.comparisons[i], prefix = 'bare_p' + i + '_';
+      ['gain', 'loss', 'retained', 'before', 'after'].forEach(function(name) {
+        area(change[name], bare.common, landHa, prefix + name);
+      });
+      [1, 2, 4].forEach(function(code) {
+        area(change.origin.eq(code), bare.common, landHa, prefix + 'from' + code);
+      });
+    });
   } else if (key === 'season') {
     var season = getSeason(true);
     area(ee.Image.constant(1), season.common, landHa, 'common_ha');
@@ -684,11 +755,25 @@ function renderStatistics(parent, values, site, key) {
     note(parent, '比較条件を満たす共通観測がありません。0変化を意味しません。');
     return;
   }
-  note(parent, (key === 'cover' || key === 'rgb' || key === 'season' || key === 'pairCover' ? '共通陸域 ' : '共通人工面（被覆率加重） ') + formatHa(common) + ' ha');
+  note(parent, (key === 'cover' || key === 'rgb' || key === 'bareGain' || key === 'season' || key === 'pairCover' ? '共通陸域 ' : '共通人工面（被覆率加重） ') + formatHa(common) + ' ha');
   if (key === 'cover' || key === 'rgb') {
     note(parent, '全陸域 ' + formatHa(values.land_ha) + ' ha。「裸地・瓦礫・その他」は判別保留を含み，瓦礫の確定ではありません。');
     chart(parent, '地表被覆の面積内訳（SAR判定から独立）', epochs.map(function(e) { return e.label; }), classes,
       epochs.map(function(e, i) { return surfaceDisplayValues(values, i); }), true);
+  } else if (key === 'bareGain') {
+    var origins = classes.filter(function(c) { return c.code !== 3; });
+    chart(parent, '新たに「裸地・瓦礫・その他」へ分類された面積｜変化元の内訳',
+      ['戦前→停戦後', '停戦後→直近'], origins.map(function(c) { return {name: (c.code === 2 ? '人工面' : c.name) + 'から', color: c.color}; }),
+      [1, 2].map(function(i) { return origins.map(function(c) { return values['bare_p' + i + '_from' + c.code]; }); }), true);
+    origins.forEach(function(c) { addLegend(parent, c.name + 'から', c.color); });
+    [1, 2].forEach(function(i) {
+      var prefix = 'bare_p' + i + '_';
+      note(parent, (i === 1 ? '戦前→停戦後' : '停戦後→直近') + '：新規 ' + formatHa(values[prefix + 'gain']) +
+        ' ha／区分から外れた ' + formatHa(values[prefix + 'loss']) + ' ha。');
+      note(parent, '同区分の面積：' + formatHa(values[prefix + 'before']) + ' → ' + formatHa(values[prefix + 'after']) + ' ha');
+    });
+    note(parent, '地図とグラフは新規に入った面積です。区分から外れた面積を差し引く純増とは異なります。以前から同区分の場所や，裸地様と判別保留の間だけの変化は含めません。');
+    note(parent, '判別保留を含む区分への変化であり，瓦礫の発生・量や破壊の確定ではありません。SARの条件は使いません。');
   } else if (key === 'season') {
     chart(parent, '同季節基準の植生と，そこから0.20超低下した範囲', epochs.map(function(e) { return e.label; }),
       [{name: '同季節基準の植生', color: '#7fa674'}, {name: 'NDVI低下候補', color: '#b24d35'}],
@@ -734,13 +819,15 @@ function renderStatistics(parent, values, site, key) {
   }
 }
 
-var side = ui.Panel({style: {width: '370px', padding: '12px'}});
-side.add(ui.Label('ガザ地区｜地表と変化を分けて比較', {fontWeight: 'bold', fontSize: '18px'}));
-var status = ui.Label('撮像データを確認中…', {fontSize: '11px', color: '#234968'});
-side.add(status);
+var side = ui.Panel({style: {width: '370px', padding: '14px', backgroundColor: '#f3f5f7'}});
+var appHeading = ui.Label('ガザ地区の被害状況分析',
+  {fontWeight: 'bold', fontSize: '18px', color: '#243746', backgroundColor: '#f3f5f7', margin: '2px 0 16px 0'});
+var status = ui.Label('撮像データを確認中…', {fontSize: '11px', color: '#234968', backgroundColor: '#f3f5f7', margin: '4px 0'});
+side.add(appHeading).add(status);
 var maps = [], titles = [];
 epochs.forEach(function() {
   var map = ui.Map();
+  map.style().set('stretch', 'both');
   map.setOptions('ROADMAP');
   map.setControlVisibility({all: false, zoomControl: true, scaleControl: true});
   var title = ui.Label('', {position: 'top-center', fontWeight: 'bold', fontSize: '11px',
@@ -748,13 +835,18 @@ epochs.forEach(function() {
   map.add(title); maps.push(map); titles.push(title);
 });
 var linker = ui.Map.Linker(maps, 'change-bounds');
-ui.root.widgets().reset([side, ui.Panel(maps, ui.Panel.Layout.flow('horizontal'), {stretch: 'both'})]);
+var noMaps = ui.Label('表示する地図を左のチェックボックスで選択してください。',
+  {stretch: 'both', shown: false, textAlign: 'center', padding: '24px', color: '#455568'});
+var mapPanel = ui.Panel(maps.concat([noMaps]), ui.Panel.Layout.flow('horizontal'), {stretch: 'both'});
+ui.root.widgets().reset([side, mapPanel]);
 ui.root.setLayout(ui.Panel.Layout.flow('horizontal'));
 
 function start(pairProblems) {
   var activeSite = sites[0], busy = false;
-  var result = ui.Panel(), legend = ui.Panel(), explanation = ui.Label('', {fontSize: '11px', whiteSpace: 'pre-wrap'});
+  var result = ui.Panel(), legend = ui.Panel(), explanation = ui.Label('', {fontSize: '11px', whiteSpace: 'pre-wrap',
+    margin: '0 0 8px 0', padding: '8px', backgroundColor: '#f3f5f7'});
   var overlayLayers = [], pairCoverLayers = [], pairContourLayers = [], urbanBoundaryLayers = [], urbanDifferenceLayers = [];
+  var controlOutlineLayers = [], controlOutlineLegend;
   var mode = ui.Select({items: modeItems, value: modeItems[0], onChange: function() { result.clear(); draw(); }});
   var siteSelect = ui.Select({items: sites.map(function(s) { return s.name; }), value: activeSite.name,
     onChange: function(name) {
@@ -762,12 +854,24 @@ function start(pairProblems) {
       maps.forEach(function(map) { map.setCenter(activeSite.lon, activeSite.lat, activeSite.zoom); });
       result.clear(); draw();
     }});
-  var exact = ui.Checkbox({label: '選択範囲を20 m解析結果で表示', value: false, onChange: draw});
-  var labels = ui.Checkbox({label: '地図内の説明を表示', value: true, onChange: function(shown) {
+  var exact = ui.Checkbox({label: '20 m解析表示', value: false, onChange: draw,
+    style: {fontSize: '12px', margin: '4px 0'}});
+  var mapChoices = epochs.map(function(epoch, i) {
+    return ui.Checkbox({label: epoch.label, value: true, style: {fontSize: '12px', margin: '4px 10px 4px 0'},
+      onChange: function(shown) {
+        // Change layout only. Keep map instances, layers and linked navigation.
+        maps[i].style().set('shown', shown);
+        noMaps.style().set('shown', !mapChoices.some(function(choice) { return choice.getValue(); }));
+      }});
+  });
+  var mapControls = ui.Panel(mapChoices, ui.Panel.Layout.flow('horizontal'), {margin: '0 0 8px 0'});
+  var labels = ui.Checkbox({label: '地図内の説明', value: true, style: {fontSize: '12px', margin: '4px 14px 4px 0'}, onChange: function(shown) {
     titles.forEach(function(title) { title.style().set('shown', shown); });
   }});
   var opacity = ui.Slider({min: 0, max: 100, value: 15, step: 1, style: {stretch: 'horizontal'},
-    onChange: function(value) { overlayLayers.forEach(function(layer) { layer.setOpacity(1 - value / 100); }); }});
+    onChange: updateDisplayOpacity});
+  var backgroundChoice = ui.Select({items: ['標準表示', 'Sentinel-2光学画像'], value: '標準表示',
+    onChange: updateBackground});
   var coverChangeShown = ui.Checkbox({label: '被覆変化の面色を表示', value: true, onChange: function(shown) {
     pairCoverLayers.forEach(function(layer) { layer.setShown(shown); });
   }});
@@ -783,26 +887,74 @@ function start(pairProblems) {
     urbanDifferenceLayers.forEach(function(layer) { layer.setShown(shown); });
   }});
   var urbanDifferenceControls = ui.Panel({widgets: [urbanDifferenceShown], style: {shown: false}});
-  var statsButton = ui.Button({label: 'この地点・指標を集計', onClick: aggregate});
-  side.add(siteSelect).add(mode).add(jointControls).add(urbanControls).add(urbanDifferenceControls).add(exact).add(labels);
-  var opacityBox = ui.Panel();
-  note(opacityBox, '変化レイヤーの透明度（0%＝不透明）'); opacityBox.add(opacity);
-  side.add(opacityBox).add(explanation).add(legend).add(statsButton).add(result);
-  var methods = ui.Panel({style: {shown: false}});
-  side.add(ui.Checkbox({label: '方法・注意点・出典', onChange: function(show) { methods.style().set('shown', show); }})).add(methods);
-  [
-    '地表被覆：NDVI≥0.30を植生。人工面・裸地様・水はDW平均確率≥0.50かつ単独最多。表示では裸地様とその他・判別保留を灰ベージュの1区分に統合。SARによる上書きはありません。DWの人工面は健全な建物を意味しません。',
-    '光学はcs≥0.65とSCL品質マスク，有効2日以上。自然色のみ1日以上。植生解析はDW・SARの欠測から独立しています。',
-    '同季節：候補48日から画素ごとにcsが高い異なる2日を選択。同点は早い日。2017–2022年の同暦48日にも同じ選択を適用し，有効4年以上の年別値の中央値を基準にします。NDVI最大値による選択ではありません。基準NDVI≥0.30で0.20超低下を候補とします。',
-    'SAR補助解析：戦前1年≥20日と評価60日≥5日。日別dB平均差を標準誤差で割ったPWTT型スコア（SE下限0.5 dB）。同一偏波で|差|≥3 dB・|スコア|≥3・同方向の3 dB逸脱が60%以上の日にある場合を候補とします。',
-    'スコアは被害確率・有意確定ではありません。60日窓は停戦当日の状態ではなく，その期間の代表状態です。A/D衛星間差，水分変化，残存スペックルの影響は残ります。',
-    '長期参照の赤は独立したSAR変化候補です。瓦礫量・撤去量・建物数・高さは算出しません。高解像度画像との独立精度検証は未実施です。',
-    'SAR差＋地表被覆変化：通常のS2期間の4表示区分で変化を判定し，変化後の区分色で表示。12日ペア間のVV差が+3 dB以上／−3 dB以下の領域は赤／青の内側輪郭を重ねます。全3時点の光学・SAR共通陸域が対象。輪郭は表示専用で，集計は元の領域から計算します。',
-    'SAR Urban：既存12日ペアのσ0を線形値へ戻し，R=(5.5×VH>0.5)，G=VV，B=8×VHを0～1へ制限した固定表示。Monja B. SebelaのUrban Areas式をσ0へ適用したもので，元サービスのγ0表示の完全再現ではありません。色は建物・被害の分類ではありません。',
-    'SAR Urban＋被覆変化：3枚の背景は各時点のSAR。中央・右の色輪郭は被覆の変更先です。変化領域の内部や欠測近傍には線がないため，線がない画素を不変と判定しないでください。灰色は3時点の光学・SARの共通観測不足です。',
-    'SAR Urban差分＋被覆変化：表示RGBの絶対差が0より大きく，元のVVまたはVHの絶対差が3 dB以上の場所を紫の内側輪郭で表示。紫は増減の方向を示しません。RGBが両時点で飽和して同色なら表示差分はありません。背景の面色は被覆の変更先，白は被覆区分不変です。',
-    '各指標で比較に必要な時点の共通範囲を固定。面積はEPSG:32636・20 m。概観は縮尺依存のため厳密な面積確認には20 m表示を使用。全域選択時はガザ地区全域，個別地点では従来の固定半径内を集計します。円は地図に表示しません。'
-  ].forEach(function(text) { note(methods, text); });
+  var controlOutlineShown = ui.Checkbox({label: controlAreaTrace.label, value: false,
+    style: {fontSize: '12px', margin: '8px 0 0 0'}, onChange: function(shown) {
+      controlOutlineLayers.forEach(function(item) { item.setShown(shown); });
+      if (controlOutlineLegend) controlOutlineLegend.style().set('shown', shown);
+      updateMapTitles();
+    }});
+  function section(title) {
+    var panel = ui.Panel({style: {stretch: 'horizontal', padding: '10px 12px', margin: '0 0 10px 0',
+      backgroundColor: '#ffffff', border: '1px solid #dfe5ea'}});
+    panel.add(ui.Label(title, {fontSize: '12px', fontWeight: 'bold', color: '#526675', margin: '0 0 8px 0'}));
+    return panel;
+  }
+  function fieldRow(label, widget) {
+    widget.style().set({stretch: 'horizontal', margin: '3px 0', fontSize: '12px'});
+    return ui.Panel([ui.Label(label, {width: '42px', fontSize: '12px', color: '#526675', margin: '8px 8px 8px 0'}),
+      widget], ui.Panel.Layout.flow('horizontal'), {stretch: 'horizontal'});
+  }
+  var selectionPanel = section('地点・指標');
+  selectionPanel.add(fieldRow('地点', siteSelect)).add(fieldRow('指標', mode));
+  var displayPanel = section('地図の表示');
+  var opacityBox = fieldRow('透明度', opacity);
+  displayPanel.add(mapControls).add(fieldRow('背景', backgroundChoice)).add(opacityBox)
+    .add(ui.Panel([labels, exact], ui.Panel.Layout.flow('horizontal')))
+    .add(jointControls).add(urbanControls).add(urbanDifferenceControls).add(controlOutlineShown);
+  var legendPanel = section('凡例'); legendPanel.add(legend);
+  var statsButton = ui.Button({label: 'この地点・指標を集計', onClick: aggregate,
+    style: {stretch: 'horizontal', fontSize: '12px', fontWeight: 'bold', margin: '0 0 4px 0'}});
+  var methods = ui.Panel({widgets: [explanation], style: {shown: false, padding: '8px', backgroundColor: '#ffffff'}});
+  var methodsToggle = ui.Checkbox({label: '方法・注意点・出典', style: {fontSize: '12px', margin: '12px 0 4px 0'},
+    onChange: function(show) { methods.style().set('shown', show); }});
+  side.widgets().reset([appHeading, selectionPanel, displayPanel, legendPanel, statsButton, status, result, methodsToggle, methods]);
+  function methodSection(title, paragraphs) {
+    methods.add(ui.Label(title, {fontWeight: 'bold', fontSize: '12px', color: '#243746', margin: '12px 4px 4px 4px'}));
+    paragraphs.forEach(function(text) { note(methods, text); });
+  }
+  methodSection('表示の読み方', [
+    '地表被覆とSAR変化は別の指標です。人工面のテラコッタは，建物の残存・健全性を示しません。\n「裸地・瓦礫・その他」は，土・砂・瓦礫などと判別保留をまとめた表示です。',
+    '新たな裸地・瓦礫・その他：元の中央図は戦前→停戦後，右図は停戦後→直近の比較です。\n植生・人工面・水面から，この区分へ新たに変わった場所だけを赤で示します。以前から同区分だった場所と，裸地様・判別保留の間だけの変化は含めません。',
+    '新規面積は純増とは異なります。また，判別保留を含むため，瓦礫の発生や破壊を確定する値ではありません。瓦礫量・撤去量・建物数・高さは算出していません。',
+    'SAR変化の増減やスコアは，被害・復旧の確定や被害確率を意味しません。A/D衛星間差，水分変化，残存スペックルの影響があります。高解像度画像による独立した精度検証は未実施です。'
+  ]);
+  methodSection('背景・透明度・欠測', [
+    '「背景」で標準表示と各時点のSentinel-2光学画像を切り替えます。光学画像は各時点の通常24日間の自然色合成です。解析対象外にも背景を表示し，変化の色がない共通観測内は背景画像が見えます。',
+    '透明度は0%で指標が不透明，100%で対象レイヤーが透明になります。光学背景では，地表被覆やSAR Urbanの色面も調整できます。\n背景と透明度の操作は，分類条件・共通観測範囲・面積集計に影響しません。',
+    '光学背景にも品質マスクを適用します。灰色の観測不足は，0変化や無被害を意味しません。背景画像だけが見える場所と，指標の判定対象を区別して読んでください。'
+  ]);
+  methodSection('地表被覆と植生の解析条件', [
+    '地表被覆：NDVI ≥ 0.30を植生とします。人工面・裸地様・水面はDynamic Worldの平均確率が0.50以上かつ単独最多の場合に分類します。内部0（その他・判別保留）と3（裸地様）は表示上まとめます。SARで分類を上書きしません。',
+    '光学品質：Cloud Score+のcs ≥ 0.65とSCL品質マスクを使用します。解析には有効2日以上，自然色表示には1日以上が必要です。植生解析はDW・SARの欠測から独立しています。',
+    '新規の裸地等：3時点すべての光学が有効な共通陸域で，表示区分への流入を比較します。SAR条件は加えません。',
+    '同季節の植生：候補48日から，画素ごとにcsが高い異なる2日を選びます。同点なら早い日を採用し，NDVIの最大値では選びません。\n2017～2022年の同暦48日にも同じ方法を使い，有効4年以上の年別値の中央値を基準にします。基準NDVI ≥ 0.30で0.20超低下した範囲を候補とします。'
+  ]);
+  methodSection('SARの解析条件', [
+    '長期参照：戦前1年の有効20日以上と，評価60日の有効5日以上を比較します。60日窓は停戦当日の状態ではなく，期間の代表状態です。\n日別dB平均差を標準誤差で割るPWTT型スコアを用い，標準誤差の下限は0.5 dBです。同一偏波で絶対差 ≥ 3 dB，絶対スコア ≥ 3，同方向の3 dB逸脱が60%以上の日にある場合を候補とします。',
+    'SAR差＋地表被覆変化：変化後の被覆区分を面色，12日ペア間のVV差が+3 dB以上／−3 dB以下の領域を赤／青の輪郭で表示します。3時点の光学・SAR共通陸域が対象です。輪郭化は表示専用で，面積は元の領域から集計します。',
+    'SAR Urban：12日ペアのσ0を線形値へ戻し，R=(5.5×VH>0.5)，G=VV，B=8×VHを0～1へ制限します。Monja B. SebelaのUrban Areas式をσ0へ適用した表示で，元サービスのγ0表示の完全再現ではありません。色は建物や被害の分類を示しません。',
+    'SAR Urban＋被覆変化：被覆の変更先を色の輪郭で重ねます。変化領域の内部や欠測近傍に輪郭がない場合もあるため，輪郭がないことを不変とは扱いません。',
+    'SAR Urban差分：表示RGBの絶対差が非0で，元のVVまたはVHの絶対差が3 dB以上の領域を紫の輪郭で示します。紫は増減の方向を示しません。RGBが飽和して同色になった変化は表示差分に含まれません。'
+  ]);
+  methodSection('提供画像の支配エリア', [
+    '添付された地図の色付き領域を概略トレースした参照輪郭です。図中の日付表記は2026年10月12日です。現在の支配状況を独立に確認した境界ではありません。',
+    '三つの地図に同じ参照輪郭を重ねます。戦前・停戦後・直近それぞれの撮像時点の支配状況を示すものではありません。\n画像の線幅・変形・文字の重なりによる位置の不確かさを含み，細部の境界判定や面積集計には使いません。'
+  ]);
+  methodSection('集計範囲', [
+    '比較に必要な時点の共通有効範囲を固定し，EPSG:32636・20 mで面積を集計します。概観は縮尺に依存するため，解析と同じグリッドを見るには「20 m解析表示」を選びます。',
+    '全域選択時はガザ地区全域，個別地点では所定の半径とガザ境界の交差を対象とします。円の境界線は表示しません。地図の表示枚数や移動で集計範囲は変わりません。'
+  ]);
+  methodSection('出典', []);
   [
     ['PWTT 原著', 'https://doi.org/10.1016/j.rse.2025.115025'],
     ['FAO／UNOSATの歴史的NDVI比較', 'https://unitar.org/results-evidence-learning/cropland-damage-assessment-space-gaza-strip'],
@@ -814,29 +966,79 @@ function start(pairProblems) {
   ].forEach(function(item) { methods.add(ui.Label(item[0], {fontSize: '11px', color: '#235c96'}, item[1])); });
   if (pairProblems.length) note(methods, '12日ペア検証：' + pairProblems.join(' / '), '#9b3030');
   var backgrounds = sources.map(rgbComposite);
+  var controlFeatures = ee.FeatureCollection([
+    ee.Feature(ee.Geometry.Polygon(controlAreaTrace.coordinates, null, false))
+  ]);
+  var controlOutlineImages = [
+    {image: controlFeatures.style({color: '20252b', fillColor: '00000000', width: 5}), name: controlAreaTrace.label + '（暗縁）'},
+    {image: controlFeatures.style({color: 'ffd400', fillColor: '00000000', width: 2}), name: controlAreaTrace.label + '（黄線）'}
+  ];
+  var standardBackgroundLayers = [], opticalBackgroundLayers = [], opticalBlendLayers = [];
+  var standardBackgroundLegend = [], opticalBackgroundLegend = [], backgroundCaptions = [];
+  var opticalBackgroundMissingColor = '#a4acb4';
+  function opticalBackgroundSelected() { return backgroundChoice.getValue() === 'Sentinel-2光学画像'; }
+  function updateDisplayOpacity() {
+    var alpha = 1 - opacity.getValue() / 100;
+    overlayLayers.forEach(function(item) { item.setOpacity(alpha); });
+    opticalBlendLayers.forEach(function(item) { item.setOpacity(opticalBackgroundSelected() ? alpha : 1); });
+  }
+  function updateMapTitles() {
+    var optical = opticalBackgroundSelected();
+    var outlineCaption = controlOutlineShown.getValue() ? '\n参照輪郭：' + controlAreaTrace.sourceDate.replace(/-/g, '/') + 'の提供画像（概略）' : '';
+    backgroundCaptions.forEach(function(caption, i) {
+      titles[i].setValue((optical ? caption.optical : caption.standard) + outlineCaption);
+    });
+  }
+  function updateBackground() {
+    var optical = opticalBackgroundSelected(), key = modeKey(mode.getValue());
+    standardBackgroundLayers.forEach(function(item) { item.setShown(!optical); });
+    opticalBackgroundLayers.forEach(function(item) { item.setShown(optical); });
+    standardBackgroundLegend.forEach(function(item) { item.style().set('shown', !optical); });
+    opticalBackgroundLegend.forEach(function(item) { item.style().set('shown', optical); });
+    var adjustable = key !== 'rgb' && (key !== 'cover' || optical);
+    opacity.setDisabled(!adjustable);
+    opacityBox.style().set('shown', adjustable);
+    updateDisplayOpacity();
+    updateMapTitles();
+  }
+  function standardLegend(name, color) {
+    var panel = ui.Panel();
+    addLegend(panel, name, color); legend.add(panel); standardBackgroundLegend.push(panel);
+  }
   function draw() {
     var key = modeKey(mode.getValue()), fixed = exact.getValue();
     var sarMode = key === 'sar' || key === 'post' || key === 'pair';
     var jointMode = key === 'pairCover';
     var urbanMode = key === 'sarUrban';
     var urbanDifferenceMode = key === 'sarUrbanDiff';
+    var bareMode = key === 'bareGain';
     var surface = getSurface(fixed), geometry = siteGeometry(activeSite);
-    var urban, radar, season, pair, joint;
+    var urban, radar, season, pair, joint, bare;
+    if (bareMode) bare = getBareGain(fixed);
     if (key === 'sar' || key === 'post') { radar = getRadar(fixed); urban = getUrbanWeight(fixed); }
     if (key === 'pair' && !pairProblems.length) { pair = getPair(fixed); urban = getUrbanWeight(fixed); }
     if ((jointMode || urbanMode || urbanDifferenceMode) && !pairProblems.length) joint = getPairCover(fixed);
     if ((urbanMode || urbanDifferenceMode) && !pairProblems.length) pair = getPair(fixed);
     if (key === 'season') season = getSeason(fixed);
     overlayLayers = []; pairCoverLayers = []; pairContourLayers = []; urbanBoundaryLayers = []; urbanDifferenceLayers = []; legend.clear();
+    controlOutlineLayers = [];
+    standardBackgroundLayers = []; opticalBackgroundLayers = []; opticalBlendLayers = [];
+    standardBackgroundLegend = []; opticalBackgroundLegend = []; backgroundCaptions = [];
     jointControls.style().set('shown', jointMode);
     urbanControls.style().set('shown', urbanMode);
     urbanDifferenceControls.style().set('shown', urbanDifferenceMode);
-    opacity.setDisabled(key === 'cover' || key === 'rgb');
-    opacityBox.style().set('shown', key !== 'cover' && key !== 'rgb');
+    explanation.style().set('shown', !bareMode && key !== 'cover' && key !== 'rgb');
     statsButton.setDisabled(busy || ((key === 'pair' || jointMode || urbanMode || urbanDifferenceMode) && pairProblems.length > 0));
     if (key === 'cover' || key === 'rgb') {
       classes.forEach(function(c) { addLegend(legend, c.name, c.color); });
       explanation.setValue('地表被覆とSAR変化は別の指標です。テラコッタは建物の残存・健全性を示しません。「裸地・瓦礫・その他」は土・砂・瓦礫などと判別保留をまとめた表示です。');
+    } else if (bareMode) {
+      addLegend(legend, '新たに「裸地・瓦礫・その他」へ変化', '#b2182b');
+      standardLegend('該当する変化なし（共通観測内）', '#f7f7f7');
+      addLegend(legend, '共通観測なし（光学）', missingColor);
+      note(legend, '左：戦前の地表被覆');
+      classes.forEach(function(c) { addLegend(legend, c.name, c.color); });
+      explanation.setValue('');
     } else if (key === 'season') {
       addLegend(legend, 'NDVI低下（−0.4）', '#b24d35');
       addLegend(legend, '基準と同程度（0）', '#f3f0e8');
@@ -844,7 +1046,7 @@ function start(pairProblems) {
       explanation.setValue('候補48日から場所ごとに雲の少ない2日を選択し，2017–2022年の同季節基準と比較します。NDVI差 −0.4〜+0.4。必要な観測が不足する場所は灰色です。');
     } else if (key === 'sar') {
       addLegend(legend, '複数観測で支持されたSAR変化候補', sarCandidateColor);
-      addLegend(legend, '候補条件に非該当（共通観測内）', '#ffffff');
+      standardLegend('候補条件に非該当（共通観測内）', '#ffffff');
       explanation.setValue('戦前1年に対する60日窓の変化。T0は評価対象外。A→D衛星間差は未補正，直近は豪雨後を含みます。');
     } else if (key === 'post') {
       note(legend, '中央：60日窓の直接VV差');
@@ -855,35 +1057,41 @@ function start(pairProblems) {
     } else if (urbanDifferenceMode) {
       note(legend, '面色：変化後の被覆区分（左は戦前の被覆）');
       classes.forEach(function(c) { addLegend(legend, c.name, c.color); });
-      addLegend(legend, '被覆区分が不変（共通観測内）', '#f7f7f7');
+      standardLegend('被覆区分が不変（共通観測内）', '#f7f7f7');
       addOutlineLegend(legend, 'SAR Urban表示差分（VVかVHの絶対差 ≥ 3 dB）', sarUrbanDifferenceColor);
       addLegend(legend, '共通観測なし（光学・SAR）', missingColor);
       explanation.setValue(pairProblems.length ? '12日ペアの実メタデータが不成立です。代替画像へ置換しません。' :
         '中央＝戦前→停戦後，右＝停戦後→直近。被覆変化の面色に，SAR Urbanの表示色も変わった領域の縁を紫で重ねます。紫は増減の方向を示しません。');
     } else if (urbanMode) {
-      note(legend, '背景：SAR Urban（反射の組合せ，分類色ではありません）');
+      note(legend, 'SAR Urban（反射の組合せ）');
       addLegend(legend, '緑成分：VV', '#008000');
       addLegend(legend, 'VHの反射：青～紫系（強いVHに赤を加算）', '#8040c0');
       note(legend, '輪郭：変化後の被覆区分（中央・右）');
       classes.forEach(function(c) { addOutlineLegend(legend, c.name + 'へ変化', c.color); });
       addLegend(legend, '共通観測なし（光学・SAR）', missingColor);
       explanation.setValue(pairProblems.length ? '12日ペアの実メタデータが不成立です。代替画像へ置換しません。' :
-        '3枚とも各時点のSAR Urban。輪郭は中央＝戦前→停戦後，右＝停戦後→直近の被覆変化です。透明度は輪郭だけに適用。輪郭のない内部にも変化はあります。');
+        '3枚とも各時点のSAR Urban。輪郭は中央＝戦前→停戦後，右＝停戦後→直近の被覆変化です。標準表示では透明度を輪郭に適用し，光学背景ではSAR面も透過します。輪郭のない内部にも変化はあります。');
     } else if (jointMode) {
       note(legend, '面色：変化後の被覆区分（左は戦前の被覆）');
       classes.forEach(function(c) { addLegend(legend, c.name, c.color); });
-      addLegend(legend, '被覆区分が不変（共通観測内）', '#f7f7f7');
+      standardLegend('被覆区分が不変（共通観測内）', '#f7f7f7');
       addOutlineLegend(legend, 'VV上昇 ≥ +3 dB（輪郭）', '#b2182b');
       addOutlineLegend(legend, 'VV低下 ≤ −3 dB（輪郭）', '#2166ac');
       addLegend(legend, '共通観測なし', missingColor);
-      addLegend(legend, '陸域の外（対象外）', sarOutsideColor);
+      standardLegend('陸域の外（対象外）', sarOutsideColor);
       explanation.setValue(pairProblems.length ? '12日ペアの実メタデータが不成立です。代替画像へ置換しません。' :
         '中央＝戦前→停戦後，右＝停戦後→直近。面色は被覆が変わった場所だけ，赤青の輪郭はVV差。被覆が不変でもSAR輪郭は表示し，二つの指標を重ねて照合します。');
     } else {
       if (!pairProblems.length) addSarDifferenceLegend(legend);
       explanation.setValue(pairProblems.length ? '12日ペアの実メタデータが不成立です。代替画像へ置換しません。' : '中央＝T0→T1，右＝T1→T2のVV差。青 −6〜赤 +6 dB。A→D衛星間差は未補正。');
     }
-    if (sarMode && urban) addLegend(legend, '基準人工面の外（対象外）', sarOutsideColor);
+    if (sarMode && urban) standardLegend('基準人工面の外（対象外）', sarOutsideColor);
+    var opticalLegend = ui.Panel();
+    addLegend(opticalLegend, '光学背景の観測不足', opticalBackgroundMissingColor);
+    legend.add(opticalLegend); opticalBackgroundLegend.push(opticalLegend);
+    controlOutlineLegend = ui.Panel({style: {shown: controlOutlineShown.getValue()}});
+    addOutlineLegend(controlOutlineLegend, controlAreaTrace.label + '・概略', '#ffd400');
+    legend.add(controlOutlineLegend);
     maps.forEach(function(map, i) {
       var layers = [], caption = epochs[i].label, mask;
       function layer(image, viz, name, overlay) {
@@ -892,17 +1100,48 @@ function start(pairProblems) {
         layers.push(item); if (overlay) overlayLayers.push(item);
         return item;
       }
-      if (jointMode || urbanMode || urbanDifferenceMode) {
-        layer(ee.Image.constant(1).clip(gaza), {palette: [sarOutsideColor.slice(1)]}, '陸域外・対象外', false);
-        if (joint) layer(joint.common.selfMask(), {palette: ['f7f7f7']}, '共通観測陸域（被覆不変の背景）', false);
+      function standardLayer(image, viz, name) {
+        var item = layer(image, viz, name, false);
+        item.setShown(!opticalBackgroundSelected()); standardBackgroundLayers.push(item);
+        return item;
+      }
+      function opticalLayer(image, viz, name) {
+        var item = layer(image, viz, name, false);
+        item.setShown(opticalBackgroundSelected()); opticalBackgroundLayers.push(item);
+        return item;
+      }
+      function blendLayer(image, viz, name) {
+        var item = layer(image, viz, name, false);
+        opticalBlendLayers.push(item);
+        return item;
+      }
+      opticalLayer(backgrounds[i], rgbViz, '背景S2自然色（通常24日合成）');
+      // Optical availability affects the background only; valid SAR remains visible.
+      var backgroundMissing = backgrounds[i].mask().reduce(ee.Reducer.min()).unmask(0, false).not().selfMask().clip(gaza);
+      opticalLayer(backgroundMissing, {palette: [opticalBackgroundMissingColor.slice(1)]}, '光学背景の観測不足');
+      if (bareMode) {
+        standardLayer(ee.Image.constant(1).clip(gaza), {palette: [sarOutsideColor.slice(1)]}, '対象外の背景');
+        standardLayer(bare.common.selfMask(), {palette: ['f7f7f7']}, '共通観測陸域（該当する変化なしの背景）');
+      } else if (jointMode || urbanMode || urbanDifferenceMode) {
+        standardLayer(ee.Image.constant(1).clip(gaza), {palette: [sarOutsideColor.slice(1)]}, '陸域外・対象外');
+        if (joint) standardLayer(joint.common.selfMask(), {palette: ['f7f7f7']}, '共通観測陸域（被覆不変の背景）');
       } else if (sarMode && i > 0) {
-        // Opaque display underlays keep RGB out even at 100% overlay transparency.
-        layer(ee.Image.constant(1).clip(gaza), {palette: [sarOutsideColor.slice(1)]}, 'SAR表示背景', false);
-        if (urban) layer(urban.gt(0).selfMask(), {palette: ['ffffff']}, '基準人工面', false);
-      } else if (key !== 'cover') layer(key === 'season' ? season.items[i].background : backgrounds[i], rgbViz, 'S2自然色', false);
+        // Standard mode retains the opaque underlays, independent of opacity.
+        standardLayer(ee.Image.constant(1).clip(gaza), {palette: [sarOutsideColor.slice(1)]}, 'SAR表示背景');
+        if (urban) standardLayer(urban.gt(0).selfMask(), {palette: ['ffffff']}, '基準人工面');
+      } else if (key !== 'cover') standardLayer(key === 'season' ? season.items[i].background : backgrounds[i], rgbViz, 'S2自然色');
       if (key === 'cover') {
-        layer(surface.optical[i].cover.updateMask(surface.coverCommon), {min: 0, max: 4, palette: ['b7b1a6', '25854c', 'c46d3b', 'b7b1a6', '409db5']}, '地表被覆', false);
+        blendLayer(surface.optical[i].cover.updateMask(surface.coverCommon), {min: 0, max: 4, palette: ['b7b1a6', '25854c', 'c46d3b', 'b7b1a6', '409db5']}, '地表被覆');
         mask = surface.coverCommon;
+      } else if (bareMode) {
+        mask = bare.common;
+        if (i === 0) {
+          blendLayer(bare.baseline, {min: 1, max: 4, palette: ['25854c', 'c46d3b', 'b7b1a6', '409db5']}, '戦前の地表被覆');
+          caption = '戦前の地表被覆\n新規変化の比較基準';
+        } else {
+          layer(bare.comparisons[i].gain.selfMask(), {palette: ['b2182b']}, '新たに裸地・瓦礫・その他へ変化', true);
+          caption = (i === 1 ? '戦前→停戦後' : '停戦後→直近') + '\n新たな裸地・瓦礫・その他';
+        }
       } else if (key === 'season') {
         layer(season.items[i].delta.updateMask(season.common), {min: -0.4, max: 0.4, palette: ['b24d35', 'f3f0e8', '25854c']}, '同季節NDVI偏差', true);
         mask = season.common;
@@ -922,11 +1161,11 @@ function start(pairProblems) {
         if (joint) {
           mask = joint.common;
           if (i === 0) {
-            layer(joint.baseline, {min: 1, max: 4, palette: ['25854c', 'c46d3b', 'b7b1a6', '409db5']}, '戦前の4区分被覆', false);
+            blendLayer(joint.baseline, {min: 1, max: 4, palette: ['25854c', 'c46d3b', 'b7b1a6', '409db5']}, '戦前の4区分被覆');
             caption = '戦前の地表被覆\n差分の比較基準';
           } else {
-            layer(joint.comparisons[i].destination.selfMask(),
-              {min: 1, max: 4, palette: ['25854c', 'c46d3b', 'b7b1a6', '409db5']}, '変化後の地表被覆（4区分）', false);
+            blendLayer(joint.comparisons[i].destination.selfMask(),
+              {min: 1, max: 4, palette: ['25854c', 'c46d3b', 'b7b1a6', '409db5']}, '変化後の地表被覆（4区分）');
             var urbanDifference = sarUrbanDifference(pair.images[i - 1], pair.images[i], joint.common);
             var differenceLayer = layer(pairOutline(urbanDifference.visible, joint.common),
               {palette: [sarUrbanDifferenceColor.slice(1)]}, 'SAR Urban差分（内側輪郭）', true);
@@ -942,8 +1181,8 @@ function start(pairProblems) {
       } else if (urbanMode) {
         if (joint) {
           mask = joint.common;
-          layer(sarUrbanRgb(pair.images[i]).updateMask(joint.common),
-            {bands: ['red', 'green', 'blue'], min: 0, max: 1, gamma: 1}, 'SAR Urban（σ0版）', false);
+          blendLayer(sarUrbanRgb(pair.images[i]).updateMask(joint.common),
+            {bands: ['red', 'green', 'blue'], min: 0, max: 1, gamma: 1}, 'SAR Urban（σ0版）');
           caption += '\nSAR Urban（σ0版）\nS1' + epochs[i].platform + ' ' + epochs[i].sar.join('・');
           if (i > 0) {
             var urbanComparison = joint.comparisons[i];
@@ -963,7 +1202,7 @@ function start(pairProblems) {
         if (joint) {
           mask = joint.common;
           if (i === 0) {
-            layer(joint.baseline, {min: 1, max: 4, palette: ['25854c', 'c46d3b', 'b7b1a6', '409db5']}, '戦前の4区分被覆', false);
+            blendLayer(joint.baseline, {min: 1, max: 4, palette: ['25854c', 'c46d3b', 'b7b1a6', '409db5']}, '戦前の4区分被覆');
             caption = '戦前の地表被覆';
           } else {
             var comparison = joint.comparisons[i];
@@ -988,15 +1227,27 @@ function start(pairProblems) {
         caption += '\nS1' + epochs[i].platform + ' ' + epochs[i].sar.join('・');
         if (i > 0) caption += '\n' + (i === 1 ? 'T0→T1' : 'T1→T2');
       }
+      // Analytical NoData remains above indicators; the reference outline stays on top.
       if (mask) layer(mask.unmask(0, false).not().updateMask(surface.land).selfMask(), {palette: [missingColor.slice(1)]}, '観測不足', false);
+      controlOutlineImages.forEach(function(outline) {
+        // Reference lines are not clipped to the selected analytical geometry.
+        var item = ui.Map.Layer(outline.image, {}, outline.name, controlOutlineShown.getValue(), 1);
+        layers.push(item); controlOutlineLayers.push(item);
+      });
       map.layers().reset(layers);
+      var seasonAnalysisCaption = key === 'season' ?
+        '\nNDVI：低雲2日合成\n解析S2候補 ' + dateLabel(season.items[i].period.start) + '〜\n' +
+        dateLabel(season.items[i].period.end) + ' 未満 UTC' : '';
       var opticalCaption = sarMode && i > 0 ? '' : key === 'season' ?
-        '\n低雲2日合成\nS2候補 ' + dateLabel(season.items[i].period.start) + '〜\n' +
-        dateLabel(season.items[i].period.end) + ' 未満 UTC' : '\nS2 ' + periodLabel(epochs[i]);
-      titles[i].setValue(caption + opticalCaption + (fixed ? '\n選択範囲：20 m解析表示' : ''));
+        seasonAnalysisCaption + '\n背景RGB：同48日の晴天日中央値' : '\nS2 ' + periodLabel(epochs[i]);
+      var fixedCaption = fixed ? '\n選択範囲：20 m解析表示' : '';
+      var selectedOpticalCaption = seasonAnalysisCaption + '\n背景S2 ' + periodLabel(epochs[i]);
+      backgroundCaptions.push({standard: caption + opticalCaption + fixedCaption,
+        optical: caption + selectedOpticalCaption + fixedCaption});
       titles[i].style().set('shown', labels.getValue());
     });
-    status.setValue('地点・指標を選び，ボタンで集計します。');
+    updateBackground();
+    status.setValue('');
   }
   function aggregate() {
     if (busy) return;

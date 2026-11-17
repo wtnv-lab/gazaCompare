@@ -1,0 +1,388 @@
+{
+  "source_image_size_px": [
+    607,
+    661
+  ],
+  "reference_boundary_url": "https://services3.arcgis.com/tuNLpt6Wfhd22qmO/ArcGIS/rest/services/GAZA_E/FeatureServer/35",
+  "reference_boundary_properties": {
+    "OBJECTID": 1,
+    "ADM1_EN": "Gaza Strip",
+    "ADM1_PCODE": "PS02",
+    "ADM0_EN": "State of Palestine (the)",
+    "ADM0_PCODE": "PS",
+    "date": 1616025600000,
+    "validOn": 1697673600000,
+    "validTo": null,
+    "Shape_Leng": 1.11038583764,
+    "AREA_SQKM": 365.013270183,
+    "Shape__Area": 502625288.1699219,
+    "Shape__Length": 134803.5093056184
+  },
+  "reference_boundary_sha256": "8f4d6bdfae2d23830e608aeeb8dfcf363adc28bcc08de07bd2450c2b90e8232e",
+  "control_points": [
+    {
+      "name": "north coast/border junction",
+      "lonlat": [
+        34.491457,
+        31.594919
+      ],
+      "pixel": [
+        464,
+        67
+      ],
+      "fit_residual_px": 0.4754607539324886
+    },
+    {
+      "name": "northeast border corner",
+      "lonlat": [
+        34.567622,
+        31.541513
+      ],
+      "pixel": [
+        562,
+        147
+      ],
+      "fit_residual_px": 1.3610247509853557
+    },
+    {
+      "name": "southeast border inward corner",
+      "lonlat": [
+        34.36566,
+        31.362806
+      ],
+      "pixel": [
+        297,
+        413
+      ],
+      "fit_residual_px": 3.577675017257815
+    },
+    {
+      "name": "southeast border outward corner",
+      "lonlat": [
+        34.373949,
+        31.305808
+      ],
+      "pixel": [
+        310,
+        499
+      ],
+      "fit_residual_px": 0.20221207629688653
+    },
+    {
+      "name": "south border bend",
+      "lonlat": [
+        34.367275,
+        31.290608
+      ],
+      "pixel": [
+        302,
+        523
+      ],
+      "fit_residual_px": 1.4435794874083945
+    },
+    {
+      "name": "south border shoulder",
+      "lonlat": [
+        34.343069,
+        31.278413
+      ],
+      "pixel": [
+        270,
+        540
+      ],
+      "fit_residual_px": 0.3922534777010772
+    },
+    {
+      "name": "southern tripoint",
+      "lonlat": [
+        34.267565,
+        31.219972
+      ],
+      "pixel": [
+        174,
+        626
+      ],
+      "fit_residual_px": 1.6361749514541404
+    },
+    {
+      "name": "Egypt border dogleg east",
+      "lonlat": [
+        34.24022,
+        31.295819
+      ],
+      "pixel": [
+        140,
+        516
+      ],
+      "fit_residual_px": 1.3905895025664838
+    },
+    {
+      "name": "Egypt border dogleg west",
+      "lonlat": [
+        34.235567,
+        31.296874
+      ],
+      "pixel": [
+        134,
+        513
+      ],
+      "fit_residual_px": 0.8051634901917052
+    },
+    {
+      "name": "southwest coast/border junction",
+      "lonlat": [
+        34.218773,
+        31.323738
+      ],
+      "pixel": [
+        112,
+        474
+      ],
+      "fit_residual_px": 0.5213507784639299
+    }
+  ],
+  "world_origin_epsg3857": [
+    3823503.429941652,
+    3678432.774206887
+  ],
+  "world_to_pixel_affine_rows": [
+    [
+      0.01147845525115798,
+      -6.78224913758362e-05
+    ],
+    [
+      9.902917192421962e-05,
+      -0.011415067116760113
+    ],
+    [
+      276.49999999999943,
+      431.8000000000028
+    ]
+  ],
+  "affine_formula": "[x - origin_x, y - origin_y, 1] @ coefficient_rows = [pixel_x, pixel_y]",
+  "orange_rgb_selection": "R > 230; 135 < G < 220; B < 80; retain main boundary components",
+  "label_obscured_interpolation_pixel_points": [
+    [
+      337,
+      308
+    ],
+    [
+      334,
+      314
+    ],
+    [
+      328,
+      319
+    ]
+  ],
+  "simplification_pixel_tolerance": 1.25,
+  "reference_outer_simplification_mercator_m": 50,
+  "inner_trace_pixel_points": [
+    [
+      433.0,
+      114.0
+    ],
+    [
+      450.0,
+      130.0
+    ],
+    [
+      464.0,
+      125.0
+    ],
+    [
+      475.0,
+      135.0
+    ],
+    [
+      476.0,
+      139.0
+    ],
+    [
+      474.0,
+      143.0
+    ],
+    [
+      465.0,
+      156.0
+    ],
+    [
+      460.0,
+      156.0
+    ],
+    [
+      455.0,
+      161.0
+    ],
+    [
+      451.0,
+      176.0
+    ],
+    [
+      443.0,
+      184.0
+    ],
+    [
+      444.0,
+      192.0
+    ],
+    [
+      431.0,
+      206.0
+    ],
+    [
+      418.0,
+      215.0
+    ],
+    [
+      395.0,
+      246.0
+    ],
+    [
+      356.0,
+      285.0
+    ],
+    [
+      359.0,
+      294.0
+    ],
+    [
+      355.0,
+      302.0
+    ],
+    [
+      350.0,
+      306.0
+    ],
+    [
+      345.0,
+      304.0
+    ],
+    [
+      339.0,
+      306.0
+    ],
+    [
+      335.0,
+      310.0
+    ],
+    [
+      334.0,
+      314.0
+    ],
+    [
+      329.0,
+      318.0
+    ],
+    [
+      329.0,
+      321.0
+    ],
+    [
+      317.0,
+      342.0
+    ],
+    [
+      302.0,
+      356.0
+    ],
+    [
+      299.0,
+      363.0
+    ],
+    [
+      291.0,
+      364.0
+    ],
+    [
+      289.0,
+      366.0
+    ],
+    [
+      278.0,
+      381.0
+    ],
+    [
+      276.0,
+      391.0
+    ],
+    [
+      269.0,
+      400.0
+    ],
+    [
+      260.0,
+      407.0
+    ],
+    [
+      255.0,
+      426.0
+    ],
+    [
+      240.0,
+      440.0
+    ],
+    [
+      237.0,
+      445.0
+    ],
+    [
+      232.0,
+      445.0
+    ],
+    [
+      206.0,
+      470.0
+    ],
+    [
+      202.0,
+      469.0
+    ],
+    [
+      193.0,
+      461.0
+    ],
+    [
+      182.0,
+      462.0
+    ],
+    [
+      179.0,
+      466.0
+    ],
+    [
+      165.0,
+      465.0
+    ],
+    [
+      154.0,
+      458.0
+    ],
+    [
+      144.0,
+      456.0
+    ],
+    [
+      139.0,
+      451.0
+    ]
+  ],
+  "trace_vertex_count_closed_ring": 124,
+  "inner_trace_point_count": 47,
+  "fit_rms_px": 1.506246546818527,
+  "fit_max_px": 3.577675017257815,
+  "approx_ground_m_per_px": 74.56554177727112,
+  "validation": {
+    "polygon_valid": true,
+    "closed_ring": true,
+    "bounds_lonlat": [
+      34.218773,
+      31.219972,
+      34.568024,
+      31.594919
+    ],
+    "area_km2": 233.89639290788023,
+    "gaza_reference_km2": 365.0132502704892,
+    "ratio_percent": 64.0788773378922
+  }
+}

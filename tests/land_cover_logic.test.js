@@ -157,7 +157,8 @@ var context = {
 ['surfaceClass', 'seasonalDecline', 'seasonalEpoch', 'sarStandardError', 'sarQualified', 'sarCompare',
   'candidateTransitions', 'validatePairs', 'makeStatistics', 'renderStatistics', 'formatHa', 'surfaceDisplayValues',
   'seasonPeriod', 'clearDayPriority', 'selectClearDays', 'surfaceDisplayClass', 'pairCoverComparison',
-  'getPairCover', 'allValid', 'siteGeometry', 'sarUrbanRgb', 'sarUrbanDifference'].forEach(function(name) {
+  'getPairCover', 'allValid', 'siteGeometry', 'sarUrbanRgb', 'sarUrbanDifference',
+  'bareGainComparison', 'getBareGain'].forEach(function(name) {
   vm.runInNewContext(extractFunction(name), context);
 });
 function test(name, fn) { fn(); checks++; console.log('PASS ' + name); }
@@ -303,6 +304,113 @@ test('four display groups merge other with bare surfaces while preserving area a
   });
   values.t0_c0 = 0; values.t0_c3 = 0;
   assert.strictEqual(context.surfaceDisplayValues(values, 0)[2], 0, 'Observed zero remains zero');
+});
+test('bare-group gain and loss use the merged display group and preserve common-mask gaps', function() {
+  [0, 1, 2, 3, 4].forEach(function(before) {
+    [0, 1, 2, 3, 4].forEach(function(after) {
+      var wasBare = before === 0 || before === 3;
+      var isBare = after === 0 || after === 3;
+      var gain = !wasBare && isBare;
+      var result = context.bareGainComparison(img(before), img(after), img(1));
+      assert.strictEqual(value(result.gain), Number(gain));
+      assert.strictEqual(value(result.loss), Number(wasBare && !isBare));
+      assert.strictEqual(value(result.retained), Number(wasBare && isBare));
+      assert.strictEqual(value(result.before), Number(wasBare));
+      assert.strictEqual(value(result.after), Number(isBare));
+      assert.strictEqual(value(result.origin), gain ? before : 0);
+    });
+  });
+  [img(0), new Img(1, ['common'], [false])].forEach(function(common) {
+    var missing = context.bareGainComparison(img(1), img(3), common);
+    ['gain', 'loss', 'retained', 'before', 'after', 'origin'].forEach(function(key) {
+      assert.strictEqual(missing[key].masks[0], false);
+    });
+  });
+});
+test('bare-group analysis uses only optical common coverage and is unaffected by missing SAR', function() {
+  var common = 1;
+  context.getSurface = function() {
+    return {coverCommon: img(common), optical: [{cover: img(1)}, {cover: img(0)}, {cover: img(3)}]};
+  };
+  function forbidSar() { throw new Error('Bare-group change must not depend on SAR or urban coverage'); }
+  context.getPair = forbidSar; context.getRadar = forbidSar; context.getUrbanWeight = forbidSar;
+  context.caches = {preview: {}, analysis: {}};
+  var result = context.getBareGain(true);
+  assert.strictEqual(value(result.common), 1);
+  assert.strictEqual(value(result.comparisons[1].gain), 1);
+  assert.strictEqual(value(result.comparisons[1].origin), 1);
+  assert.strictEqual(value(result.comparisons[2].gain), 0, 'Raw 0 to raw 3 remains the same display group');
+  assert.strictEqual(value(result.comparisons[2].retained), 1);
+  common = 0; context.caches = {preview: {}, analysis: {}};
+  result = context.getBareGain(true);
+  assert.strictEqual(value(result.common), 0);
+  assert.strictEqual(result.comparisons[1].gain.masks[0], false);
+});
+test('bare-group weighted areas conserve gain origins and gross versus net change', function() {
+  var previous, current, coverage;
+  context.getSurface = function() {
+    return {landWeight: img(0.49), coverCommon: img(coverage),
+      optical: [{cover: img(previous)}, {cover: img(current)}, {cover: img(previous)}]};
+  };
+  function forbidSar() { throw new Error('Bare-group statistics must use optical land area only'); }
+  context.getPair = forbidSar; context.getRadar = forbidSar; context.getUrbanWeight = forbidSar;
+  [0, 0.5, 1].forEach(function(common) {
+    coverage = common;
+    [0, 1, 2, 3, 4].forEach(function(before) {
+      previous = before;
+      [0, 1, 2, 3, 4].forEach(function(after) {
+        current = after; context.caches = {preview: {}, analysis: {}};
+        var bands = context.makeStatistics('bareGain');
+        assert.strictEqual(bands.names.length, 18);
+        var domain = value(bands.select('common_ha'));
+        close(domain, 0.0196 * common);
+        assert(domain <= value(bands.select('land_ha')) + 1e-12);
+        [1, 2].forEach(function(i) {
+          var prefix = 'bare_p' + i + '_';
+          var gain = value(bands.select(prefix + 'gain'));
+          var loss = value(bands.select(prefix + 'loss'));
+          var retained = value(bands.select(prefix + 'retained'));
+          var beforeArea = value(bands.select(prefix + 'before'));
+          var afterArea = value(bands.select(prefix + 'after'));
+          var origins = [1, 2, 4].reduce(function(total, code) {
+            return total + value(bands.select(prefix + 'from' + code));
+          }, 0);
+          close(gain, origins);
+          close(afterArea - beforeArea, gain - loss);
+          close(beforeArea, retained + loss);
+          close(afterArea, retained + gain);
+          [gain, loss, retained, beforeArea, afterArea].forEach(function(area) {
+            assert(area >= 0 && area <= domain + 1e-12);
+          });
+        });
+      });
+    });
+  });
+});
+test('bare-group rendering distinguishes no common data from observed zero gain', function() {
+  var notes = [], charts = [];
+  context.note = function(parent, message) { notes.push(message); };
+  context.chart = function(parent, title, labels, series, rows) { charts.push(rows); };
+  context.addLegend = function() {};
+  var site = {name: 'bare test', radius: 750};
+  context.renderStatistics({}, {common_ha: 0}, site, 'bareGain');
+  assert(notes.some(function(message) { return /共通観測がありません/.test(message); }));
+  assert.strictEqual(charts.length, 0);
+  var values = {common_ha: 0.0196};
+  [1, 2].forEach(function(i) {
+    var prefix = 'bare_p' + i + '_';
+    ['gain', 'loss', 'from1', 'from2', 'from4'].forEach(function(key) { values[prefix + key] = 0; });
+    ['before', 'after', 'retained'].forEach(function(key) { values[prefix + key] = 0.0196; });
+  });
+  notes = [];
+  context.renderStatistics({}, values, site, 'bareGain');
+  assert(!notes.some(function(message) { return /共通観測がありません/.test(message); }));
+  assert.strictEqual(charts.length, 1);
+  assert.strictEqual(charts[0].length, 2);
+  charts[0].forEach(function(row) {
+    assert.strictEqual(row.length, 3);
+    row.forEach(function(v) { assert.strictEqual(v, 0); });
+  });
 });
 test('joint cover change compares display groups and uses inclusive signed VV boundaries', function() {
   [[0, 3], [3, 0], [0, 0], [2, 2]].forEach(function(pair) {
