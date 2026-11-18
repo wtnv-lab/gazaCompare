@@ -91,6 +91,12 @@ Img.prototype.where = function(condition, value) {
   }), this.names, this.masks);
 };
 Img.prototype.select = function(name) {
+  if (Array.isArray(name)) {
+    var selected = name.map(function(band) { return this.names.indexOf(band); }, this);
+    selected.forEach(function(index) { assert(index >= 0, 'Unknown mocked band'); });
+    return new Img(selected.map(function(i) { return this.values[i]; }, this), name,
+      selected.map(function(i) { return this.masks[i]; }, this));
+  }
   var index = this.names.indexOf(name);
   assert(index >= 0, 'Unknown mocked band: ' + name);
   return new Img(this.values[index], [name], [this.masks[index]]);
@@ -154,7 +160,7 @@ var context = {
   assert(match, 'Missing configuration: ' + name);
   vm.runInNewContext(match[0], context);
 });
-['surfaceClass', 'seasonalDecline', 'seasonalEpoch', 'sarStandardError', 'sarQualified', 'sarCompare',
+['surfaceClass', 'legacySurfaceClass', 'builtBareSupport', 'seasonalDecline', 'seasonalEpoch', 'sarStandardError', 'sarQualified', 'sarCompare',
   'candidateTransitions', 'validatePairs', 'makeStatistics', 'renderStatistics', 'formatHa', 'surfaceDisplayValues',
   'seasonPeriod', 'clearDayPriority', 'selectClearDays', 'surfaceDisplayClass', 'pairCoverComparison',
   'getPairCover', 'allValid', 'siteGeometry', 'sarUrbanRgb', 'sarUrbanDifference',
@@ -168,7 +174,7 @@ function probabilities(built, bare, water) {
   return new Img([built, bare, water, 1 - built - bare - water], ['built', 'bare', 'water', 'trees']);
 }
 
-test('default whole-area selection uses the Gaza boundary and preserves individual site extents', function() {
+test('default whole-area selection bypasses buffering and individual sites use updated clipped radii', function() {
   var calls = [], clippedCircle = {};
   context.ee.Geometry = {Point: function(coords) {
     calls.push(Array.from(coords));
@@ -184,9 +190,24 @@ test('default whole-area selection uses the Gaza boundary and preserves individu
   assert.strictEqual(context.sites[0].wholeArea, true);
   assert.strictEqual(context.siteGeometry(context.sites[0]), context.gaza);
   assert.strictEqual(calls.length, 0, 'Whole-area mode must not create a buffer');
-  var site = context.sites.filter(function(item) { return item.name === 'ラファ中心部'; })[0];
-  assert.strictEqual(context.siteGeometry(site), clippedCircle);
-  assert.deepStrictEqual(calls, [[34.2410, 31.2972], [750, 1]]);
+  var expectedRadii = {
+    'ガザ市': 3500,
+    'デイル・アル・バラ': 3500,
+    'シュジャイヤ（地図リンク）': 1000,
+    'テル・アルハワ': 1000,
+    'ジャバリア中心部': 1000,
+    'シュジャイヤ（指定座標）': 1000,
+    'ハンユニス中心部': 1000,
+    'ラファ中心部': 1000
+  };
+  assert.strictEqual(context.sites.length, Object.keys(expectedRadii).length + 1);
+  assert.deepStrictEqual(Array.from(context.sites.slice(1), function(site) { return site.name; }).sort(), Object.keys(expectedRadii).sort());
+  context.sites.slice(1).forEach(function(site) {
+    calls.length = 0;
+    assert.strictEqual(site.radius, expectedRadii[site.name], site.name + ' radius');
+    assert.strictEqual(context.siteGeometry(site), clippedCircle);
+    assert.deepStrictEqual(calls, [[site.lon, site.lat], [expectedRadii[site.name], 1]], site.name + ' geometry arguments');
+  });
 });
 test('SAR Urban uses linear sigma0 values after dB conversion with fixed RGB channel roles', function() {
   var input = new Img([-10, -20], ['VV', 'VH']);
@@ -278,56 +299,162 @@ test('both SAR Urban displays reuse the exact joint-cover statistics and chart v
   } finally { context.getPairCover = getPairCover; }
 });
 
-test('surface labels use optical state only, including exact threshold and ambiguity', function() {
-  assert.strictEqual(value(context.surfaceClass(img(0.30), probabilities(0.7, 0.1, 0.1))), 1);
-  assert.strictEqual(value(context.surfaceClass(img(0.20), probabilities(0.5, 0.3, 0.1))), 2);
-  assert.strictEqual(value(context.surfaceClass(img(0.20), probabilities(0.1, 0.7, 0.1))), 3);
-  assert.strictEqual(value(context.surfaceClass(img(0.20), probabilities(0.1, 0.1, 0.7))), 4);
-  assert.strictEqual(value(context.surfaceClass(img(0.20), probabilities(0.5, 0.5, 0))), 0);
-  assert.strictEqual(value(context.surfaceClass(img(0.20), probabilities(0.4, 0.3, 0.1))), 0);
+function classSupports(built, bare) { return new Img([built, bare], ['built', 'bare']); }
+test('strict surface classes require repeated high-confidence built or bare evidence', function() {
+  var support = classSupports(2, 2), days = img(3);
+  assert.strictEqual(value(context.surfaceClass(img(0.30), probabilities(0.7, 0.1, 0.1), support, days)), 1);
+  assert.strictEqual(value(context.surfaceClass(img(0.20), probabilities(0.60, 0.3, 0.05), support, days)), 2);
+  assert.strictEqual(value(context.surfaceClass(img(0.20), probabilities(0.1, 0.60, 0.1), support, days)), 3);
+  assert.strictEqual(value(context.surfaceClass(img(0.20), probabilities(0.1, 0.1, 0.7), support, days)), 4);
+  assert.strictEqual(value(context.surfaceClass(img(0.20), probabilities(0.5, 0.5, 0), support, days)), 0);
+  assert.strictEqual(value(context.surfaceClass(img(0.20), probabilities(0.5999, 0.3, 0.05), support, days)), 0);
   assert(!/radar|sar|candidate/i.test(extractFunction('surfaceClass')), 'Surface classification depends on SAR');
 });
-test('four display groups merge other with bare surfaces while preserving area and missingness', function() {
+test('confidence averages cannot replace minimum supporting days or the two-thirds vote', function() {
+  var p = probabilities(0.7, 0.1, 0.1);
+  assert.strictEqual(value(context.surfaceClass(img(0.2), p, classSupports(1, 0), img(1))), 0,
+    'One confident observation remains unconfirmed even with 100 percent support');
+  assert.strictEqual(value(context.surfaceClass(img(0.2), p, classSupports(2, 0), img(3))), 2);
+  assert.strictEqual(value(context.surfaceClass(img(0.2), p, classSupports(2, 0), img(4))), 0,
+    'Two supporting days among four valid days are not a two-thirds majority');
+  assert.strictEqual(value(context.surfaceClass(img(0.2), p, classSupports(3, 0), img(4))), 2);
+  assert.strictEqual(value(context.surfaceClass(img(0.2), probabilities(0.1, 0.7, 0.1), classSupports(0, 2), img(4))), 0);
+  var masked = context.surfaceClass(new Img(0.2, ['ndvi'], [false]), p, classSupports(2, 0), img(3));
+  assert.strictEqual(masked.masks[0], false, 'Missing optical data is not an observed class-0 state');
+});
+test('daily optical support requires contemporaneous NDVI and retains negative votes', function() {
+  var supported = context.builtBareSupport(img(0.2999), probabilities(0.6, 0.3, 0.05));
+  assert.deepStrictEqual(supported.values, [1, 0]);
+  assert.deepStrictEqual(supported.masks, [true, true]);
+  var green = context.builtBareSupport(img(0.30), probabilities(0.8, 0.1, 0.05));
+  assert.deepStrictEqual(green.values, [0, 0]);
+  assert.deepStrictEqual(green.masks, [true, true], 'A valid contrary day stays in the vote denominator');
+  var gap = context.builtBareSupport(new Img(0.2, ['ndvi'], [false]), probabilities(0.8, 0.1, 0.05));
+  assert.deepStrictEqual(gap.masks, [false, false], 'An observation gap must not become a negative vote');
+  var days = [
+    {ndvi: 0.40, built: 0.95}, {ndvi: 0.31, built: 0.95},
+    {ndvi: 0.10, built: 0.80}, {ndvi: 0.10, built: 0.10}
+  ];
+  var votes = new Collection(days.map(function(day) {
+    return context.builtBareSupport(img(day.ndvi), probabilities(day.built, 0.01, 0.01));
+  })).sum();
+  assert.strictEqual(value(votes.select('built')), 1);
+  assert.strictEqual(value(context.surfaceClass(img(0.205), probabilities(0.70, 0.01, 0.01), votes, img(4))), 0,
+    'DW evidence on different high-NDVI days cannot validate a low-NDVI period median');
+});
+test('identical mean confidence cannot conceal a single-day artificial-surface spike', function() {
+  function classify(values) {
+    var supports = new Collection(values.map(function(built) {
+      return context.builtBareSupport(img(0.2), probabilities(built, 0, 0));
+    })).sum();
+    var mean = values.reduce(function(sum, p) { return sum + p; }, 0) / values.length;
+    return context.surfaceClass(img(0.2), probabilities(mean, 0, 0), supports, img(values.length));
+  }
+  assert.strictEqual(value(classify([0.7, 0.7, 0.4])), 2);
+  assert.strictEqual(value(classify([1, 0.4, 0.4])), 0);
+});
+test('legacy class rule retains the original SAR-baseline built decision', function() {
+  assert.strictEqual(value(context.legacySurfaceClass(img(0.2), probabilities(0.5, 0.3, 0.1))), 2);
+  assert.strictEqual(value(context.legacySurfaceClass(img(0.2), probabilities(0.5, 0.5, 0))), 0);
+  assert.strictEqual(value(context.legacySurfaceClass(img(0.30), probabilities(0.7, 0.1, 0.1))), 1);
+  assert.strictEqual(value(context.surfaceClass(img(0.2), probabilities(0.5, 0.3, 0.1), classSupports(0, 0), img(3))), 0,
+    'The stricter current classification must not redefine the frozen legacy baseline');
+});
+test('the SAR baseline continues to use the legacy optical inputs and union before aggregation', function() {
+  var baselineSource = {}, calls = [];
+  var baselineContext = {
+    ndviPeriod: function(window, fixed) {
+      calls.push(['ndvi', window, fixed]);
+      return {ndvi: img(0.2), valid: img(1)};
+    },
+    legacyProbabilityPeriod: function(source, fixed) {
+      calls.push(['legacy', source, fixed]);
+      return {probabilities: probabilities(0.5, 0.3, 0.1), valid: img(1)};
+    },
+    legacySurfaceClass: context.legacySurfaceClass,
+    probabilityPeriod: function() { throw new Error('The frozen SAR baseline must not use the stricter daily evidence'); },
+    gaza: {}
+  };
+  baselineSource.window = {};
+  vm.runInNewContext(extractFunction('legacyBuiltBaseline'), baselineContext);
+  assert.strictEqual(value(baselineContext.legacyBuiltBaseline(baselineSource)), 1);
+  assert.deepStrictEqual(calls, [['ndvi', baselineSource.window, false], ['legacy', baselineSource, false]]);
+  var weights = [], world = img(10);
+  world.projection = function() { return {}; };
+  var weightContext = {
+    caches: {preview: {}, analysis: {}}, sources: [baselineSource], worldCover: world, gaza: {},
+    legacyBuiltBaseline: function(source) {
+      assert.strictEqual(source, baselineSource);
+      return img(1);
+    },
+    getSurface: function() { throw new Error('Current cover uncertainty must not shrink the historical SAR denominator'); },
+    gridMean: function(im) { weights.push(value(im)); return img(0.75); }
+  };
+  vm.runInNewContext(extractFunction('getUrbanWeight'), weightContext);
+  close(value(weightContext.getUrbanWeight(true)), 0.75);
+  assert.deepStrictEqual(weights, [1], 'Union must occur on the native binary baseline before fractional averaging');
+});
+test('four display groups combine bare and uncertain surfaces without changing internal classes', function() {
   var values = {t0_c0: 5, t0_c1: 10, t0_c2: 20, t0_c3: 30, t0_c4: 35};
   var result = context.surfaceDisplayValues(values, 0);
   assert.strictEqual(result.length, 4);
   [10, 20, 35, 35].forEach(function(expected, i) { assert.strictEqual(result[i], expected); });
   close(result.reduce(function(total, v) { return total + v; }, 0), 100);
-  assert.strictEqual(values.t0_c0, 5, 'Display aggregation must not alter internal statistics');
+  assert.strictEqual(values.t0_c0, 5, 'Display must not alter internal statistics');
   assert.strictEqual(values.t0_c3, 30);
   [undefined, null, NaN, Infinity].forEach(function(missing) {
     values.t0_c0 = missing;
-    assert.strictEqual(context.surfaceDisplayValues(values, 0)[2], null);
-    values.t0_c0 = 0; values.t0_c3 = missing;
+    assert.strictEqual(context.surfaceDisplayValues(values, 0)[2], null,
+      'A missing component cannot be presented as a complete combined area');
+    values.t0_c0 = 5; values.t0_c3 = missing;
     assert.strictEqual(context.surfaceDisplayValues(values, 0)[2], null);
     values.t0_c3 = 30;
   });
   values.t0_c0 = 0; values.t0_c3 = 0;
   assert.strictEqual(context.surfaceDisplayValues(values, 0)[2], 0, 'Observed zero remains zero');
+  [0, 1, 2, 3, 4].forEach(function(code) {
+    var original = img(code);
+    assert.strictEqual(value(context.surfaceDisplayClass(original)), code === 0 ? 3 : code);
+    assert.strictEqual(value(original), code, 'Display remapping must leave the source class unchanged');
+  });
+  assert.strictEqual(context.surfaceDisplayClass(new Img(0, ['cover'], [false])).masks[0], false,
+    'An observation gap must not become an observed brown pixel');
 });
-test('bare-group gain and loss use the merged display group and preserve common-mask gaps', function() {
+test('bare transitions require two known classes and distinguish uncertainty from missing coverage', function() {
   [0, 1, 2, 3, 4].forEach(function(before) {
     [0, 1, 2, 3, 4].forEach(function(after) {
-      var wasBare = before === 0 || before === 3;
-      var isBare = after === 0 || after === 3;
+      var known = before > 0 && after > 0;
+      var wasBare = before === 3, isBare = after === 3;
       var gain = !wasBare && isBare;
       var result = context.bareGainComparison(img(before), img(after), img(1));
-      assert.strictEqual(value(result.gain), Number(gain));
-      assert.strictEqual(value(result.loss), Number(wasBare && !isBare));
-      assert.strictEqual(value(result.retained), Number(wasBare && isBare));
-      assert.strictEqual(value(result.before), Number(wasBare));
-      assert.strictEqual(value(result.after), Number(isBare));
-      assert.strictEqual(value(result.origin), gain ? before : 0);
+      assert.strictEqual(value(result.compared), Number(known));
+      assert.strictEqual(value(result.uncertain), Number(!known));
+      assert.strictEqual(result.uncertain.masks[0], true, 'Class-0 uncertainty is observed data');
+      ['gain', 'loss', 'retained', 'before', 'after', 'origin'].forEach(function(key) {
+        assert.strictEqual(result[key].masks[0], known, key + ' must exclude unresolved transitions');
+      });
+      if (known) {
+        assert.strictEqual(value(result.gain), Number(gain));
+        assert.strictEqual(value(result.loss), Number(wasBare && !isBare));
+        assert.strictEqual(value(result.retained), Number(wasBare && isBare));
+        assert.strictEqual(value(result.before), Number(wasBare));
+        assert.strictEqual(value(result.after), Number(isBare));
+        assert.strictEqual(value(result.origin), gain ? before : 0);
+      }
     });
   });
   [img(0), new Img(1, ['common'], [false])].forEach(function(common) {
     var missing = context.bareGainComparison(img(1), img(3), common);
     ['gain', 'loss', 'retained', 'before', 'after', 'origin'].forEach(function(key) {
-      assert.strictEqual(missing[key].masks[0], false);
+      assert.strictEqual(missing[key].masks[0], false, key + ' must distinguish missing coverage');
+    });
+    ['compared', 'uncertain'].forEach(function(key) {
+      assert.strictEqual(missing[key].masks[0], common.masks[0]);
+      if (common.masks[0]) assert.strictEqual(value(missing[key]), 0, 'No coverage must contribute to neither area');
     });
   });
 });
-test('bare-group analysis uses only optical common coverage and is unaffected by missing SAR', function() {
+test('bare analysis remains optical-only while unknown transitions are not declared changes', function() {
   var common = 1;
   context.getSurface = function() {
     return {coverCommon: img(common), optical: [{cover: img(1)}, {cover: img(0)}, {cover: img(3)}]};
@@ -337,10 +464,11 @@ test('bare-group analysis uses only optical common coverage and is unaffected by
   context.caches = {preview: {}, analysis: {}};
   var result = context.getBareGain(true);
   assert.strictEqual(value(result.common), 1);
-  assert.strictEqual(value(result.comparisons[1].gain), 1);
-  assert.strictEqual(value(result.comparisons[1].origin), 1);
-  assert.strictEqual(value(result.comparisons[2].gain), 0, 'Raw 0 to raw 3 remains the same display group');
-  assert.strictEqual(value(result.comparisons[2].retained), 1);
+  [1, 2].forEach(function(i) {
+    assert.strictEqual(value(result.comparisons[i].uncertain), 1);
+    assert.strictEqual(result.comparisons[i].gain.masks[0], false);
+    assert.strictEqual(result.comparisons[i].retained.masks[0], false);
+  });
   common = 0; context.caches = {preview: {}, analysis: {}};
   result = context.getBareGain(true);
   assert.strictEqual(value(result.common), 0);
@@ -361,12 +489,16 @@ test('bare-group weighted areas conserve gain origins and gross versus net chang
       [0, 1, 2, 3, 4].forEach(function(after) {
         current = after; context.caches = {preview: {}, analysis: {}};
         var bands = context.makeStatistics('bareGain');
-        assert.strictEqual(bands.names.length, 18);
+        assert.strictEqual(bands.names.length, 22);
         var domain = value(bands.select('common_ha'));
         close(domain, 0.0196 * common);
         assert(domain <= value(bands.select('land_ha')) + 1e-12);
         [1, 2].forEach(function(i) {
           var prefix = 'bare_p' + i + '_';
+          var compared = value(bands.select(prefix + 'compared'));
+          var uncertain = value(bands.select(prefix + 'uncertain'));
+          close(compared + uncertain, domain);
+          close(compared, before > 0 && after > 0 ? domain : 0);
           var gain = value(bands.select(prefix + 'gain'));
           var loss = value(bands.select(prefix + 'loss'));
           var retained = value(bands.select(prefix + 'retained'));
@@ -380,7 +512,7 @@ test('bare-group weighted areas conserve gain origins and gross versus net chang
           close(beforeArea, retained + loss);
           close(afterArea, retained + gain);
           [gain, loss, retained, beforeArea, afterArea].forEach(function(area) {
-            assert(area >= 0 && area <= domain + 1e-12);
+            assert(area >= 0 && area <= compared + 1e-12);
           });
         });
       });
@@ -400,7 +532,8 @@ test('bare-group rendering distinguishes no common data from observed zero gain'
   [1, 2].forEach(function(i) {
     var prefix = 'bare_p' + i + '_';
     ['gain', 'loss', 'from1', 'from2', 'from4'].forEach(function(key) { values[prefix + key] = 0; });
-    ['before', 'after', 'retained'].forEach(function(key) { values[prefix + key] = 0.0196; });
+    ['before', 'after', 'retained', 'compared'].forEach(function(key) { values[prefix + key] = 0.0196; });
+    values[prefix + 'uncertain'] = 0;
   });
   notes = [];
   context.renderStatistics({}, values, site, 'bareGain');
@@ -411,14 +544,32 @@ test('bare-group rendering distinguishes no common data from observed zero gain'
     assert.strictEqual(row.length, 3);
     row.forEach(function(v) { assert.strictEqual(v, 0); });
   });
+  values.bare_p1_compared = 0; values.bare_p1_uncertain = 0.0196;
+  notes = []; charts = [];
+  context.renderStatistics({}, values, site, 'bareGain');
+  assert(notes.some(function(message) { return /判別保留.*比較できません/.test(message); }));
+  assert.strictEqual(charts.length, 1);
+  charts[0][0].forEach(function(v) { assert.strictEqual(v, null, 'Unresolved transitions must not draw zero-gain bars'); });
+  charts[0][1].forEach(function(v) { assert.strictEqual(v, 0, 'A known pair with zero gain remains data'); });
 });
-test('joint cover change compares display groups and uses inclusive signed VV boundaries', function() {
-  [[0, 3], [3, 0], [0, 0], [2, 2]].forEach(function(pair) {
+test('joint cover change rejects unknown transitions and uses inclusive signed VV boundaries', function() {
+  [[0, 3], [3, 0], [0, 0], [2, 0], [0, 2]].forEach(function(pair) {
     var result = context.pairCoverComparison(img(pair[0]), img(pair[1]), img(3), img(1));
-    assert.strictEqual(value(result.changed), 0, 'Internal 0/3 transitions are display-group persistence');
-    assert.strictEqual(value(result.destination), 0);
+    assert.strictEqual(value(result.compared), 0);
+    assert.strictEqual(value(result.uncertain), 1);
+    ['changed', 'destination'].forEach(function(key) {
+      assert.strictEqual(result[key].masks[0], false, 'Uncertainty is neither change nor persistence');
+    });
+    assert.strictEqual(result.vvGroup.masks[0], true, 'The independent SAR overlay remains observable');
+    assert.strictEqual(value(result.vvGroup), 1);
   });
-  [[2, 1, 1], [1, 2, 2], [2, 0, 3], [3, 4, 4]].forEach(function(row) {
+  [1, 2, 3, 4].forEach(function(code) {
+    var result = context.pairCoverComparison(img(code), img(code), img(3), img(1));
+    assert.strictEqual(value(result.changed), 0);
+    assert.strictEqual(value(result.destination), 0);
+    assert.strictEqual(result.destination.masks[0], true, 'Destination zero is an observed unchanged known class');
+  });
+  [[2, 1, 1], [1, 2, 2], [2, 3, 3], [3, 4, 4]].forEach(function(row) {
     var result = context.pairCoverComparison(img(row[0]), img(row[1]), img(0), img(1));
     assert.strictEqual(value(result.changed), 1);
     assert.strictEqual(value(result.destination), row[2]);
@@ -429,7 +580,10 @@ test('joint cover change compares display groups and uses inclusive signed VV bo
     assert.strictEqual(value(result.destination), 2, 'VV cannot overwrite the destination cover class');
   });
   var missing = context.pairCoverComparison(img(1), img(2), img(3), img(0));
-  ['changed', 'destination', 'vvGroup'].forEach(function(key) { assert.strictEqual(missing[key].masks[0], false); });
+  ['changed', 'destination', 'vvGroup'].forEach(function(key) {
+    assert.strictEqual(missing[key].masks[0], false);
+  });
+  ['compared', 'uncertain'].forEach(function(key) { assert.strictEqual(value(missing[key]), 0); });
 });
 test('joint comparison uses the optical and SAR common land domain, independent of urban masks', function() {
   var opticalCommon = 1, radarCommon = 1, land = 1;
@@ -455,7 +609,7 @@ test('joint comparison uses the optical and SAR common land domain, independent 
   radarCommon = 1; land = 0; result = joint();
   assert.strictEqual(value(result.common), 0);
 });
-test('the 15 joint cells partition common area with separate changed and unchanged totals', function() {
+test('joint cells partition comparable area and uncertainty completes the common domain', function() {
   var getPairCover = context.getPairCover;
   var comparisons, coverage;
   context.getSurface = function() { return {landWeight: img(0.6)}; };
@@ -464,7 +618,7 @@ test('the 15 joint cells partition common area with separate changed and unchang
   try {
     [0, 0.5, 1].forEach(function(common) {
       coverage = common;
-      [[2, 1], [1, 2], [1, 0], [1, 4], [0, 3]].forEach(function(pair) {
+      [[2, 1], [1, 2], [1, 3], [1, 4], [2, 2], [1, 0], [0, 3], [0, 0]].forEach(function(pair) {
         [-3, 0, 3].forEach(function(vv) {
           comparisons = [null,
             context.pairCoverComparison(img(pair[0]), img(pair[1]), img(vv), img(common)),
@@ -475,6 +629,10 @@ test('the 15 joint cells partition common area with separate changed and unchang
           assert(domain <= value(bands.select('land_ha')) + 1e-12);
           [1, 2].forEach(function(i) {
             var prefix = 'joint_p' + i + '_';
+            var compared = value(bands.select(prefix + 'compared'));
+            var uncertain = value(bands.select(prefix + 'uncertain'));
+            close(compared + uncertain, domain);
+            close(compared, pair[0] > 0 && pair[1] > 0 ? domain : 0);
             var total = 0, changed = 0, unchanged = 0;
             [1, 2, 3, 4, 0].forEach(function(destination) {
               [1, 2, 0].forEach(function(group) {
@@ -483,10 +641,10 @@ test('the 15 joint cells partition common area with separate changed and unchang
                 if (destination === 0) unchanged += area; else changed += area;
               });
             });
-            close(total, domain);
+            close(total, compared);
             close(changed, value(bands.select(prefix + 'changed')));
             close(unchanged, value(bands.select(prefix + 'unchanged')));
-            close(changed + unchanged, domain);
+            close(changed + unchanged, compared);
           });
         });
       });
@@ -505,6 +663,7 @@ test('joint rendering treats zero coverage as missing and observed no change as 
   [1, 2].forEach(function(i) {
     var prefix = 'joint_p' + i + '_';
     values[prefix + 'changed'] = 0; values[prefix + 'unchanged'] = 0.024;
+    values[prefix + 'compared'] = 0.024; values[prefix + 'uncertain'] = 0;
     [1, 2, 3, 4, 0].forEach(function(destination) {
       [1, 2, 0].forEach(function(group) {
         values[prefix + 'c' + destination + '_v' + group] = destination === 0 && group === 0 ? 0.024 : 0;
@@ -519,6 +678,19 @@ test('joint rendering treats zero coverage as missing and observed no change as 
     assert.strictEqual(rows[0][0], 0);
     assert.strictEqual(rows[4][2], 0.024);
   });
+  values.joint_p1_compared = 0; values.joint_p1_uncertain = 0.024;
+  notes = []; charts = [];
+  context.renderStatistics({}, values, site, 'pairCover');
+  assert(notes.some(function(message) { return /判別保留.*比較できません/.test(message); }));
+  if (charts.length === 2) {
+    charts[0].forEach(function(row) { row.forEach(function(v) {
+      assert.strictEqual(v, null, 'Unresolved joint cells must not draw zero-change bars');
+    }); });
+    assert.strictEqual(charts[1][4][2], 0.024);
+  } else {
+    assert.strictEqual(charts.length, 1, 'Only the unresolved pair may be omitted');
+    assert.strictEqual(charts[0][4][2], 0.024);
+  }
 });
 test('seasonal decline is strictly more than 0.20 within historical vegetation', function() {
   assert.strictEqual(value(context.seasonalDecline(img(-0.201), img(0.3))), 1);
