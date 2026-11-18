@@ -1378,8 +1378,9 @@ function start(pairProblems) {
       if (error) { note(result, String(error), '#9b3030'); print('集計エラー', error); }
     }
     try {
+      // Allow whole-Gaza multiband sums without coarsening the fixed 20 m grid.
       var sums = makeStatistics(key).reduceRegion({reducer: ee.Reducer.sum(), geometry: geometry,
-        crs: grid.crs, crsTransform: grid.crsTransform, maxPixels: 1e7, tileScale: 4});
+        crs: grid.crs, crsTransform: grid.crsTransform, bestEffort: false, maxPixels: 1e8, tileScale: 4});
       sums.evaluate(function(values, error) {
         try {
           if (!error) {

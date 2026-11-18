@@ -917,4 +917,59 @@ test('12-day pair metadata rejects missing scenes, wrong platforms and invalid i
   info = records(); delete info.epochs[0].radar[1][0]['system:time_start'];
   assert(context.validatePairs(info).length > 0, 'Missing timestamps cannot pass interval checks');
 });
+test('whole-area aggregation admits the reported pixel count on the fixed grid without duplicate requests', function() {
+  var region = {}, selected = {name: 'ガザ地区全域', wholeArea: true};
+  var options, callback, requestedKey, reductions = 0, evaluations = 0, clears = 0;
+  var controls = [], rendered = [], errors = [];
+  function control() {
+    var states = [];
+    controls.push(states);
+    return {setDisabled: function(disabled) { states.push(disabled); }};
+  }
+  var modeControl = control();
+  modeControl.getValue = function() { return '地表被覆'; };
+  var aggregateContext = {
+    busy: false, activeSite: selected, gaza: region,
+    statsButton: control(), siteSelect: control(), mode: modeControl, exact: control(),
+    result: {clear: function() { clears++; }}, status: {setValue: function() {}},
+    modeKey: function() { return 'cover'; },
+    ee: {Reducer: {sum: function() { return 'sum'; }}},
+    makeStatistics: function(key) {
+      requestedKey = key;
+      return {reduceRegion: function(args) {
+        reductions++; options = args;
+        return {evaluate: function(done) { evaluations++; callback = done; }};
+      }};
+    },
+    renderStatistics: function(parent, values, site, key) { rendered.push({values: values, site: site, key: key}); },
+    note: function(parent, message) { errors.push(message); }, print: function() {}
+  };
+  var gridConfig = source.match(/var grid = .*;\n/);
+  assert(gridConfig, 'Missing fixed-grid configuration');
+  vm.runInNewContext(gridConfig[0] + extractFunction('siteGeometry') + extractFunction('aggregate'), aggregateContext);
+  aggregateContext.aggregate();
+  assert.strictEqual(requestedKey, 'cover');
+  assert.strictEqual(options.geometry, region, 'Use the selected Gaza geometry, not a larger extent');
+  assert.strictEqual(options.crs, 'EPSG:32636');
+  assert.deepStrictEqual(Array.from(options.crsTransform), [20, 0, 0, 0, -20, 0]);
+  assert.strictEqual(options.scale, undefined, 'Do not override the fixed transform with scale');
+  assert.strictEqual(options.bestEffort, false, 'Do not coarsen the grid to satisfy the pixel budget');
+  assert(options.maxPixels >= 15397971, 'The reported whole-area workload must fit the pixel budget');
+  assert.strictEqual(options.tileScale, 4);
+  assert.strictEqual(options.reducer, 'sum');
+  aggregateContext.activeSite = {name: 'changed while pending', wholeArea: true};
+  aggregateContext.aggregate();
+  assert.deepStrictEqual([reductions, evaluations, clears], [1, 1, 1], 'A pending request blocks duplicate aggregation');
+  controls.forEach(function(states) { assert.deepStrictEqual(states, [true]); });
+  var values = {land_ha: 36230.52, common_ha: 36230.52};
+  callback(values, null);
+  assert.strictEqual(rendered.length, 1);
+  assert.strictEqual(rendered[0].site, selected, 'Rendering uses the site captured when the button was pressed');
+  assert.strictEqual(rendered[0].values, values, 'Pass the already fetched values to rendering');
+  assert.strictEqual(rendered[0].key, 'cover');
+  assert.deepStrictEqual([reductions, evaluations], [1, 1]);
+  assert.strictEqual(aggregateContext.busy, false);
+  controls.forEach(function(states) { assert.deepStrictEqual(states, [true, false]); });
+  assert.deepStrictEqual(errors, []);
+});
 console.log('\n' + checks + ' local logic checks passed. Earth Engine execution and classification accuracy are NOT tested.');
