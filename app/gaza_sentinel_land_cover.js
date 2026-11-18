@@ -971,9 +971,9 @@ function start(pairProblems) {
   var controlFeatures = ee.FeatureCollection([
     ee.Feature(ee.Geometry.Polygon(controlAreaTrace.coordinates, null, false))
   ]);
-  // Fill alpha is fixed at 64/255 (about 25%); indicator opacity stays independent.
+  // Fill alpha is fixed at 38/255 (about 15%); indicator opacity stays independent.
   var controlOutlineImages = controlAreaDisplayStyle === 'fill' ? [
-    {image: controlFeatures.style({color: 'ffd400', fillColor: 'ffd40040', width: 1}), name: controlAreaTrace.label + '（半透明の面）'}
+    {image: controlFeatures.style({color: 'ffd400', fillColor: 'ffd40026', width: 2}), name: controlAreaTrace.label + '（半透明の面）'}
   ] : [
     {image: controlFeatures.style({color: '20252b', fillColor: '00000000', width: 5}), name: controlAreaTrace.label + '（暗縁）'},
     {image: controlFeatures.style({color: 'ffd400', fillColor: '00000000', width: 2}), name: controlAreaTrace.label + '（黄線）'}
@@ -1097,7 +1097,7 @@ function start(pairProblems) {
     controlOutlineLegend = ui.Panel({style: {shown: controlOutlineShown.getValue()}});
     if (controlAreaDisplayStyle === 'fill') {
       // Swatch is the same yellow fill composited over the white legend background.
-      addLegend(controlOutlineLegend, controlAreaTrace.label + '・概略（面）', '#fff4bf');
+      addLegend(controlOutlineLegend, controlAreaTrace.label + '・概略（面）', '#fff9d9');
     } else {
       addOutlineLegend(controlOutlineLegend, controlAreaTrace.label + '・概略', '#ffd400');
     }
