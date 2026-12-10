@@ -930,6 +930,10 @@ test('whole-area aggregation admits the reported pixel count on the fixed grid w
   modeControl.getValue = function() { return '地表被覆'; };
   var aggregateContext = {
     busy: false, activeSite: selected, gaza: region,
+    lastStatistics: null, uiBindings: {results: []}, uiBindingScope: 'static',
+    modeKeys: ['cover'], modeItems: ['地表被覆'],
+    translate: function(text) { return text; },
+    setLocalizedValue: function(widget, text) { widget.setValue(text); },
     statsButton: control(), siteSelect: control(), mode: modeControl, exact: control(),
     result: {clear: function() { clears++; }}, status: {setValue: function() {}},
     modeKey: function() { return 'cover'; },
@@ -946,7 +950,8 @@ test('whole-area aggregation admits the reported pixel count on the fixed grid w
   };
   var gridConfig = source.match(/var grid = .*;\n/);
   assert(gridConfig, 'Missing fixed-grid configuration');
-  vm.runInNewContext(gridConfig[0] + extractFunction('siteGeometry') + extractFunction('aggregate'), aggregateContext);
+  vm.runInNewContext(gridConfig[0] + extractFunction('siteGeometry') + extractFunction('clearStatistics') +
+    extractFunction('renderCachedStatistics') + extractFunction('aggregate'), aggregateContext);
   aggregateContext.aggregate();
   assert.strictEqual(requestedKey, 'cover');
   assert.strictEqual(options.geometry, region, 'Use the selected Gaza geometry, not a larger extent');
